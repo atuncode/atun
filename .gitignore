@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+*.egg-info/
+.env
+workspace/*
+!workspace/.gitkeep
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+atun-server/.env
+docs/md
+# local secrets and generated output: never commit
+login.txt
+.install.log
+atun_documentation*

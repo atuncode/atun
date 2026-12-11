@@ -1,0 +1,8 @@
+{
+  "id": "js_chunk",
+  "kind": "fix",
+  "language": "javascript",
+  "max_iters": 5,
+  "test_cmd": "node test.js",
+  "description": "JavaScript off-by-one in array chunking"
+}

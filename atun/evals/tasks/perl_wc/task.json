@@ -1,0 +1,8 @@
+{
+  "id": "perl_wc",
+  "kind": "fix",
+  "language": "perl",
+  "max_iters": 5,
+  "test_cmd": "perl -Ilib t/basic.t",
+  "description": "Perl module with a split bug; Test::More"
+}

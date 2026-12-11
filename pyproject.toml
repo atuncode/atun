@@ -1,0 +1,97 @@
+[project]
+name = "atun"
+dynamic = ["version"]
+description = "Local-first agentic coding terminal: reads, edits, runs and debugs code with tools, skills and verification. Runs on Ollama or the Gemini API."
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "Gonzalo A. Navarro", email = "gonzaloanavarro@gmail.com" }]
+readme = "README.md"
+keywords = ["agent", "coding-agent", "terminal", "llm", "ollama", "claude", "gemini", "mcp", "langgraph"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "Operating System :: POSIX :: Linux",
+  "Operating System :: MacOS",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.14",
+  "Topic :: Software Development",
+]
+requires-python = ">=3.14"       # tested on 3.14 (also the server image); run `atun doctor` after changing Python
+dependencies = [
+  "langgraph>=0.2,<2",
+  "langchain-core>=0.3,<2",
+  "langchain-ollama>=0.2,<2",
+  "langchain-google-genai>=4.0,<5",
+  "langchain-anthropic>=0.3,<2",   # Claude
+  "langchain-openai>=0.3,<2",      # ChatGPT and any OpenAI-compatible server (LM Studio, llama.cpp, vLLM)
+  "fastmcp>=2.0,<5",
+  "python-dotenv>=1.0",
+  "rich>=13,<16",
+  "openpyxl>=3.1",        # document tools: spreadsheets
+  "pypdf>=4.0",           # document tools: PDF reading fallback
+  "python-pptx>=1.0",     # document tools: PowerPoint reading
+  "markdown>=3.5",        # designed documents (cover, cards, callouts): HTML/PDF/DOCX
+  "python-docx>=1.1",     # designed documents: DOCX
+  "cairosvg>=2.7",        # charts/diagrams/icons as pictures inside DOCX (falls back to Chromium, then to a data table)
+]
+
+[project.optional-dependencies]
+docs = ["pillow", "matplotlib", "reportlab"]      # for scripts the agent writes (documents, images): ./install.sh --docs. PyMuPDF (AGPL) is left out on purpose: see NOTICE
+browser = ["playwright>=1.45"]      # browse / browser tools and PDF design: ./install.sh --browser (also downloads Chromium)
+dev = ["pytest", "pytest-cov", "ruff", "mypy", "pyte"]
+
+[project.urls]
+Homepage = "https://github.com/atun/atun-code"
+Repository = "https://github.com/atun/atun-code"
+Issues = "https://github.com/atun/atun-code/issues"
+
+[project.scripts]
+atun = "atun.cli.main:main"
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.dynamic]
+version = { attr = "atun.__version__" }
+
+[tool.setuptools.package-data]
+atun = ["evals/tasks/**/*"]
+
+[tool.setuptools.packages.find]
+include = ["atun*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+cache_dir = "~/.cache/atun-dev/pytest"
+
+[tool.ruff]
+cache-dir = "~/.cache/atun-dev/ruff"
+line-length = 120
+target-version = "py314"
+extend-exclude = ["workspace", "atun/evals/tasks", "evals/answer_style/fixtures"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "I"]
+ignore = ["E501", "E731", "E741", "B008"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["B011", "E741"]
+
+[tool.mypy]
+cache_dir = "~/.cache/atun-dev/mypy"
+python_version = "3.14"
+ignore_missing_imports = true
+check_untyped_defs = true
+warn_unused_ignores = true
+files = ["atun"]
+exclude = ["atun/evals/tasks/"]
+
+[tool.coverage.run]
+data_file = "~/.cache/atun-dev/coverage"
+source = ["atun"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true

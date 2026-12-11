@@ -1,0 +1,8 @@
+{
+  "id": "c_sum",
+  "kind": "fix",
+  "language": "c",
+  "max_iters": 5,
+  "test_cmd": "gcc -std=c17 -Wall -o t test_mathx.c mathx.c && ./t",
+  "description": "off-by-one in a C loop; build + run test"
+}

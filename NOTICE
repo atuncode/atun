@@ -1,0 +1,12 @@
+atun
+Copyright 2026 Gonzalo A. Navarro <gonzaloanavarro@gmail.com>
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product runs on, and installs, third-party software that keeps its own licenses. The ones to know about:
+  - cairosvg (LGPL-3.0) and its dependencies are used as libraries, unmodified.
+  - PyMuPDF (AGPL-3.0) is NOT part of atun and is not installed by it. If you ask the agent to write a script that needs it, atun asks you
+    before installing it on your machine; you then use it under its own license.
+  - Ollama (MIT), Playwright (Apache-2.0), LangChain / LangGraph (MIT), FastMCP (Apache-2.0) and the other dependencies listed in pyproject.toml
+    are used under their own licenses.
+Models are not covered by this license: each model (Qwen, Gemini, Claude, GPT...) has its own terms.

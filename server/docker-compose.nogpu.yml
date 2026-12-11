@@ -1,0 +1,4 @@
+# Same stack without a GPU (CI, a laptop, smoke tests): docker compose -f docker-compose.yml -f docker-compose.nogpu.yml up -d
+services:
+  ollama:
+    deploy: !reset {}

@@ -1,0 +1,9 @@
+{
+  "id": "py_feature",
+  "kind": "feature",
+  "language": "python",
+  "test_cmd": "python -m pytest -q -x",
+  "max_iters": 1,
+  "prompt": "Create textutil.py in the project root with two functions. slugify(text: str) -> str: lowercase the text, replace every run of characters that are not letters or digits with a single hyphen, and strip leading and trailing hyphens. word_count(text: str) -> dict: count words case-insensitively (words are runs of letters and digits) and return {word: count}. Then add tests/test_textutil.py covering both and run them.",
+  "description": "write a new module from a spec; hidden acceptance tests"
+}

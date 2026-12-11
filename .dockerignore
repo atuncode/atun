@@ -1,0 +1,17 @@
+.git
+.venv
+.env
+**/.env
+__pycache__
+**/__pycache__
+*.egg-info
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.coverage
+htmlcov
+tests
+docs
+workspace
+.atun
+atun-server/.env

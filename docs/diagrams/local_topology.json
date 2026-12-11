@@ -1,0 +1,86 @@
+{
+ "title": "Recommended local topology",
+ "groups": [
+  {
+   "id": "lan",
+   "label": "Local network (LAN)",
+   "style": "generic"
+  },
+  {
+   "id": "gpu",
+   "label": "GPU workstation",
+   "style": "generic",
+   "parent": "lan"
+  },
+  {
+   "id": "client",
+   "label": "Developer laptop",
+   "style": "generic",
+   "parent": "lan"
+  }
+ ],
+ "nodes": [
+  {
+   "id": "nginx",
+   "label": "nginx",
+   "sublabel": "TLS :443 only public port",
+   "icon": "api",
+   "group": "gpu"
+  },
+  {
+   "id": "atun_api",
+   "label": "atun API",
+   "sublabel": "Docker, login + tokens",
+   "icon": "server",
+   "group": "gpu"
+  },
+  {
+   "id": "ollama",
+   "label": "Ollama",
+   "sublabel": "Qwen3, GPU inference",
+   "icon": "ai",
+   "group": "gpu"
+  },
+  {
+   "id": "client_atun",
+   "label": "atun (CLI)",
+   "sublabel": "pip install atun",
+   "icon": "terminal",
+   "group": "client"
+  },
+  {
+   "id": "browser",
+   "label": "Browser",
+   "sublabel": "optional remote UI",
+   "icon": "browser",
+   "group": "client"
+  }
+ ],
+ "edges": [
+  {
+   "from": "browser",
+   "to": "nginx",
+   "label": "https",
+   "step": 1
+  },
+  {
+   "from": "client_atun",
+   "to": "nginx",
+   "label": "MCP over https (token)",
+   "step": 2,
+   "style": "dashed"
+  },
+  {
+   "from": "nginx",
+   "to": "atun_api",
+   "label": "proxy",
+   "step": 3
+  },
+  {
+   "from": "atun_api",
+   "to": "ollama",
+   "label": "inference (private)",
+   "step": 4
+  }
+ ]
+}

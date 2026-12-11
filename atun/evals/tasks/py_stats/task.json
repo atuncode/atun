@@ -1,0 +1,8 @@
+{
+  "id": "py_stats",
+  "kind": "fix",
+  "language": "python",
+  "test_cmd": "python -m pytest -q -x",
+  "max_iters": 5,
+  "description": "two independent bugs in one module (division, median index)"
+}
