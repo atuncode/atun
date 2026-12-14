@@ -2,8 +2,8 @@
 write_file/edit_file. Regression context: CODE_REVIEW.md stated three things as fact ("langgraph may be
 vestigial", "no LICENSE file", "the marker should be a UUID, not a constant") that were all actually wrong -
 each one started as hedged language in the body that hardened into a stated fact in the summary."""
-from atun.tools.claims import find_unverified_claims, looks_like_review
 from atun.runtime.session import Session
+from atun.tools.claims import find_unverified_claims, looks_like_review
 from atun.tools.registry import make_tools
 
 

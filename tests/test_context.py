@@ -83,6 +83,7 @@ def test_consecutive_errors_trigger_even_with_different_arguments():
 def test_one_long_turn_keeps_the_users_request():
     """36 tool steps for ONE request: trimming must never leave the server without a user message (Qwen: 500 'no user query found')."""
     from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+
     from atun.core.context import ContextGuard
     msgs = [SystemMessage(content="sys"), HumanMessage(content="fix the frontend")]
     for i in range(40):
@@ -97,6 +98,7 @@ def test_one_long_turn_keeps_the_users_request():
 
 def test_a_request_is_restored_when_nothing_has_one():
     from langchain_core.messages import AIMessage, HumanMessage
+
     from atun.core.context import ensure_request, keep_request
     original = [HumanMessage(content="do it")] + [AIMessage(content=str(i)) for i in range(10)]
     assert ensure_request(original[1:], original)[0].content == "do it"

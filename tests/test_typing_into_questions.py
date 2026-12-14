@@ -10,7 +10,7 @@ import pytest
 
 from atun.ui import paste
 from atun.ui.jobs import Approvals
-from atun.ui.paste import PENDING, answer_or_park, parked_text
+from atun.ui.paste import PENDING, answer_or_park
 
 VALID = {"y", "yes", "n", "no", "s", "session", "a", "always", "p", "program"}
 

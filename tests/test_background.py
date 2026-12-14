@@ -27,11 +27,15 @@ class Brain:
         return self
 
     def invoke(self, messages, **kw):
-        first_human = next((str(m.content) for m in messages if isinstance(m, HumanMessage)), "")
+        # Any human message, not just the first: a forked child inherits the parent's whole history (the marker is in
+        # its own appended task, after everything the parent already said), and a resumed child's later turn carries
+        # the marker only in its own earlier (inherited-from-itself) turn, not in the newest message.
+        humans = [str(m.content) for m in messages if isinstance(m, HumanMessage)]
+        is_child = bool(self.child_marker) and any(self.child_marker in h and "[Background work" not in h for h in humans)
         if str(messages[0].content).startswith("You are the voice of a coding agent"):
             self.side_calls.append(messages)
             return AIMessage(content=self.side.pop(0) if self.side else "(no side answer scripted)")
-        if self.child_marker and self.child_marker in first_human and "[Background work" not in first_human:      # (the main conversation carries the job's note)
+        if is_child:      # (the main conversation carries the job's note, which can echo the marker text; excluded above)
             self.child_calls.append(messages)
             time.sleep(0.3)
             return self.child_replies.pop(0) if self.child_replies else AIMessage(content="child done")
@@ -169,3 +173,53 @@ def test_exit_while_a_job_runs_stops_it_cleanly(drive, proj):
     t0 = time.time()
     out = drive(proj, [("sigint", 0.3, "a very long task"), "/bg", "/exit"], brain)
     assert time.time() - t0 < 12 and "left running in the background" in out
+
+
+# ------------------------------------------------------------------ the troupe: /bg --fork --name
+def test_a_forked_troupe_member_inherits_the_conversation_so_far(drive, proj):
+    """A plain /bg starts cold; --fork must hand the child the parent's history as it stood when it was asked, so the
+    child's very first message to the model already carries what the main conversation said earlier."""
+    brain = Brain([say("Found it: the timeout is in fetch_orders().")], child_marker="write a regression test",
+                  child_replies=[AIMessage(content="Added test_fetch_orders_timeout.")])
+    out = drive(proj, ["investigate the timeout", ("sleep", 1.2, "/bg --fork --name fixer write a regression test"),
+                       ("sleep", 0.6, "/troupe"), "/exit"], brain)
+    assert "troupe 'fixer' started" in out and "inherited this conversation" in out
+    assert "'fixer' #2" in out                                                                     # /troupe lists it by name
+    assert len(brain.child_calls) == 1
+    child_text = texts(brain.child_calls)[0]
+    assert "investigate the timeout" in child_text                                                 # the earlier, main-conversation turn
+    assert "Found it: the timeout is in fetch_orders()." in child_text                             # ...and the model's own earlier reply
+    assert "write a regression test" in child_text                                                 # plus its own task
+
+
+def test_an_unnamed_bg_still_starts_cold_and_is_not_in_the_troupe(drive, proj):
+    brain = Brain([], child_marker="look around", child_replies=[AIMessage(content="Nothing to report.")])
+    out = drive(proj, ["/bg look around", ("sleep", 0.8, "/troupe"), "/exit"], brain)
+    assert "no troupe members" in out                                                              # unnamed: in /jobs, never in /troupe
+    assert not any("look around" in t and "investigate" in t for t in texts(brain.child_calls))    # sanity: it still ran
+
+
+def test_a_named_troupe_members_edit_is_parked_for_approval_instead_of_silently_denied(drive, proj):
+    """Before this fix, a background Session never got confirm/confirm_edit wired up, so authorize() always denied
+    anything needing approval. A named (--fork) member must go through the same Approvals queue as the main turn."""
+    brain = Brain([], child_marker="fix the bug", child_replies=[call("run_shell", command="touch made.txt")])
+    out = drive(proj, ["/bg --fork --name fixer fix the bug", ("sleep", 1.0, "/fg"), "y", "/exit"], brain, mode="manual")
+    assert "can ask for approval like any other turn" in out
+    assert "? run: touch made.txt" in out and (proj / "made.txt").exists()                         # asked, approved, ran: not denied
+    assert "DENIED" not in out and "refused" not in out
+
+
+def test_tell_steers_a_still_running_troupe_member(drive, proj):
+    brain = Brain([], child_marker="dig into the logs", child_replies=[AIMessage(content="still looking")])
+    out = drive(proj, ["/bg --fork --name scout dig into the logs", ("sleep", 0.1, "/tell scout keep going"), ("sleep", 1.0, "/exit")], brain)
+    assert "sent to 'scout': it sees this before its next step" in out                             # steered while it was still alive
+
+
+def test_tell_resumes_a_finished_troupe_member_with_what_it_already_knows(drive, proj):
+    brain = Brain([], child_marker="dig into the logs",
+                  child_replies=[AIMessage(content="still looking"), AIMessage(content="found it: timeout at 02:00")])
+    out = drive(proj, ["/bg --fork --name scout dig into the logs", ("sleep", 1.0, "/tell scout anything else?"),
+                       ("sleep", 1.0, "/job 2"), "/exit"], brain)
+    assert "'scout' is back on it" in out                                                          # resumed after it had finished: a new job (#2, no prior turn job here)
+    assert "found it: timeout at 02:00" in out
+    assert len(brain.child_calls) == 2                                                             # its own two turns, both recognised as the same troupe member

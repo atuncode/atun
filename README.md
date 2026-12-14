@@ -1,4 +1,9 @@
-<p align="center"><img src="docs/assets/logo.png" alt="atun" width="420"></p>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/atun-mark-on-dark.svg">
+    <img src="assets/atun-mark-on-light.svg" alt="atun logo" width="72">
+  </picture>
+</p>
 
 # atun
 
@@ -80,6 +85,8 @@ In a real terminal the input box **stays usable while a task runs**; you never h
 - `ATUN_LIVE_INPUT=0` goes back to the earlier behavior: the prompt waits for the task and **Ctrl+C** opens a small menu where you can ask it things, steer it, leave it in the background (`/bg`) or stop it.
 
 `/bg <task>` starts a **background agent** with its own conversation (read-only when you are in manual mode, otherwise with this session's permissions; it never asks you anything, whatever needs approval is refused). `/jobs`, `/job N` (its activity and answer), `/kill N`. When it finishes you are told, and your next message carries its result to the main agent. `/exit` stops every job first. Local note: all agents share the one local model, so they slow each other down.
+
+**A troupe: named background agents you come back to.** `/bg --fork --name <name> <task>` starts a **named** background agent instead of an anonymous one: `--fork` hands it this conversation exactly as it stands (it does not need to be told again what you were just doing, and it never grows a second live copy of it — it gets its own copy, then goes its own way), and being named lets it actually ask for approval (an edit, a command) through the same prompt as the main conversation, instead of being refused outright. `/troupe` lists them (name, status, what they're doing); `/tell <name> <message>` talks to one by name — it steers a still-running member exactly like plain `/tell` steers the main turn, or, once it has finished, starts it again with everything it already learned. A plain `/bg <task>` (no `--fork`/`--name`) is unchanged: anonymous, cold-started, never asks, not listed in `/troupe`.
 
 ## Pictures in documents
 `![Figure 1. caption](path.png)` embeds the picture in the DOCX, PDF and HTML **where it is written** (alt text becomes the caption; in a `::: frame` or a card it fits its box; a tall image is scaled to the page; an SVG is converted). The path may be relative to the project or the document, or absolute, in the project **or in any folder you allowed** (`/allow <dir>`, or "[a]lways" at the prompt). An image that cannot be embedded is never skipped silently: the DOCX gets a visible "[image not embedded: path]" note, `doc_write` answers with a WARNING that says why (missing, or outside the allowed folders and how to fix it), and the step line shows ⚠. The `diagram` tool draws PNGs even on a machine without `rsvg-convert` or Inkscape (it uses `cairosvg`, then Chromium). **Every node of an architecture diagram has an icon:** the official AWS icon when the node names a service (`S3`, `ElasticContainerService`, `ApiGateway`: CamelCase works), otherwise a tile in the same size and style with a clean glyph (browser, user, Docker/container, GPU chip, database, API, queue, storage, globe, AI, gear...), picked from the label if the model gives none. Groups nest (AWS Cloud > VPC > subnets), the main flow is numbered, edge labels never sit on each other, on an icon or on a group's title, and the `review` line the tool returns reports any that do. A diagram spec may be passed as a JSON string or as an object (local models often send an object; it used to be rejected).

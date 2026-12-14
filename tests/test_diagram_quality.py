@@ -1,11 +1,20 @@
 """Diagram quality: every node has an icon (official or a generated tile), labels never sit on each other, on an icon or on a group's title."""
 import json
-import re
 from pathlib import Path
 
 from atun.tools.diagrams.glyphs import GLYPHS, pick_glyph, tile_svg
 from atun.tools.diagrams.icons import find
-from atun.tools.diagrams.layout import ICON, NODE_W, PILL_H, TITLE_H, Box, _merge_collinear, place_pills, render_svg, review
+from atun.tools.diagrams.layout import (
+    ICON,
+    NODE_W,
+    PILL_H,
+    TITLE_H,
+    Box,
+    _merge_collinear,
+    place_pills,
+    render_svg,
+    review,
+)
 from atun.tools.diagrams.render import render_diagram
 
 SPEC = {"title": "Speech-to-Text", "groups": [{"id": "client", "label": "Client", "style": "corporate"}, {"id": "web", "label": "Web tier", "style": "generic"},

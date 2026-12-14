@@ -224,3 +224,39 @@ def test_stopping_a_job_wakes_a_parked_worker_with_a_refusal():
     ap.release_all()
     t.join(3)
     assert out.get("refused") and not t.is_alive()
+
+
+# ------------------------------------------------------------------ the troupe: named jobs
+def test_a_named_job_is_addressable_and_unnamed_jobs_are_not():
+    m = JobManager()
+    gate = threading.Event()
+    fixer = m.start("agent", "fix it", lambda: gate.wait(5) and "done", name="fixer")
+    plain = m.start("agent", "look around", lambda: "ok")
+    plain.done.wait(2)
+    assert fixer.name == "fixer" and plain.name is None
+    assert m.by_name("fixer") is fixer and m.by_name("nope") is None
+    assert {j.n for j in m.roster()} == {fixer.n, plain.n}
+    gate.set()
+    fixer.done.wait(2)
+
+
+def test_a_second_live_job_with_the_same_name_is_suffixed():
+    m = JobManager()
+    gate = threading.Event()
+    first = m.start("agent", "a", lambda: gate.wait(5), name="scout")
+    second = m.start("agent", "b", lambda: "done", name="scout")
+    assert first.name == "scout" and second.name == "scout-2"
+    gate.set()
+    first.done.wait(2)
+
+
+def test_by_name_prefers_the_live_job_over_a_finished_one_with_the_same_name():
+    m = JobManager()
+    first = m.start("agent", "a", lambda: "done")
+    first.done.wait(2)
+    first.name = "scout"                                                           # simulate a finished job that once held the name
+    gate = threading.Event()
+    second = m.start("agent", "b", lambda: gate.wait(5), name="scout")
+    assert m.by_name("scout") is second                                           # the live one, not the stale finished one
+    gate.set()
+    second.done.wait(2)

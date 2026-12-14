@@ -15,7 +15,7 @@ except ImportError:        # Windows
 KNOWN_COMMANDS = {
     "exit", "quit", "q", "help", "mode", "plan", "status", "cd", "dirs", "jail", "allow", "revoke", "approvals", "permissions", "compact", "rewind",
     "sessions", "resume", "cost", "model", "login", "logout", "quota", "reset", "test", "fix", "undo", "diff", "todo", "ps", "logs", "stop",
-    "build", "script", "lang", "langs", "continue", "restart", "bg", "jobs", "job", "kill", "fg", "tell", "show", "save", "load", "run", "restore", "out", "expand", "steps", "verbose", "notes", "tools", "export", "view", "product", "skill", "skills", "diagrams", "verify",
+    "build", "script", "lang", "langs", "continue", "restart", "bg", "jobs", "job", "kill", "fg", "tell", "troupe", "show", "save", "load", "run", "restore", "out", "expand", "steps", "verbose", "notes", "tools", "export", "view", "product", "skill", "skills", "diagrams", "verify",
 }
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07|\x1b\[200~|\x1b\[201~|\[20[01]~")
 _BORDER = re.compile(r"^\s*[│┃|]\s?|\s?[│┃]\s*$")

@@ -87,7 +87,7 @@ def _pinned_connect(address, timeout=socket._GLOBAL_DEFAULT_TIMEOUT, source_addr
     except OSError as e:
         raise OSError(f"cannot resolve {host}: {e}") from e
     reasons = []
-    for family, socktype, proto, _canon, sockaddr in infos:
+    for _family, _socktype, _proto, _canon, sockaddr in infos:
         bad = _unsafe_ip_reason(str(sockaddr[0]))
         if bad:
             reasons.append(bad)

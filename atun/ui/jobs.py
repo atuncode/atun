@@ -1,7 +1,8 @@
 """Work that runs while you do something else: the turn you detached (`/bg` after Ctrl+C) and background agents (`/bg <task>`).
 
   Job        one run in a worker thread: its result or error, when it started and ended.
-  JobManager the list of jobs, numbered for the user (/jobs, /job N, /kill N).
+  JobManager the list of jobs, numbered for the user (/jobs, /job N, /kill N); a background agent can
+             also be named (/bg --fork --name <name>) and addressed later by it (/troupe, /tell <name> ...).
   Approvals  a question a detached worker needs answered (run this command? edit this file?) must not be asked on top of what the user is
              typing: the worker waits, the footer says so, and the question is asked when the user comes back with /fg."""
 import queue
@@ -16,6 +17,7 @@ class Job:
     n: int
     kind: str                                   # "turn" (the conversation's own turn, detached) | "agent" (a background agent)
     title: str
+    name: Optional[str] = None                  # a troupe member's address (/troupe, /tell <name> ...); None for an unnamed job
     done: threading.Event = field(default_factory=threading.Event)
     result: Any = None
     error: Optional[BaseException] = None
@@ -45,9 +47,16 @@ class JobManager:
         self.jobs: List[Job] = []
         self._lock = threading.Lock()
 
-    def start(self, kind: str, title: str, fn: Callable[[], Any], agent: Any = None) -> Job:
+    def start(self, kind: str, title: str, fn: Callable[[], Any], agent: Any = None, name: Optional[str] = None) -> Job:
         with self._lock:
-            job = Job(len(self.jobs) + 1, kind, title, agent=agent)
+            if name:
+                taken = {j.name for j in self.jobs if j.name and j.alive}
+                if name in taken:                # two troupe members never share a live address: scout, scout-2, scout-3, ...
+                    base, i = name, 2
+                    while f"{base}-{i}" in taken:
+                        i += 1
+                    name = f"{base}-{i}"
+            job = Job(len(self.jobs) + 1, kind, title, name=name, agent=agent)
             self.jobs.append(job)
 
         def run() -> None:
@@ -64,6 +73,15 @@ class JobManager:
 
     def get(self, n: int) -> Optional[Job]:
         return next((j for j in self.jobs if j.n == n), None)
+
+    def by_name(self, name: str) -> Optional[Job]:
+        """The troupe member addressed by this name: the most recent, preferring one still alive."""
+        matches = [j for j in self.jobs if j.name == name]
+        return next((j for j in reversed(matches) if j.alive), matches[-1] if matches else None)
+
+    def roster(self) -> List[Job]:
+        """Background agents, named or not, for /troupe."""
+        return [j for j in self.jobs if j.kind == "agent"]
 
     def running(self) -> List[Job]:
         return [j for j in self.jobs if j.alive]

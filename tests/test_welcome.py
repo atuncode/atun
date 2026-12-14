@@ -4,7 +4,6 @@ import time
 from pathlib import Path
 
 from atun import __version__
-
 from atun.ui.render import table
 from atun.ui.welcome import TUNA, greeting, welcome
 

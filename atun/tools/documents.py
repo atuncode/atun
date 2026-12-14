@@ -36,13 +36,13 @@ def read_document(f: Path, limit: int = 12000) -> str:
         wb = load_workbook(str(f), read_only=True, data_only=True)
         wf = load_workbook(str(f), read_only=True)                     # formulas: a file never opened in Excel has no calculated values stored
         out: List[str] = []
-        for ws, wsf in zip(wb.worksheets, wf.worksheets):
+        for ws, wsf in zip(wb.worksheets, wf.worksheets, strict=False):
             out.append(f"## sheet: {ws.title} ({ws.max_row} rows x {ws.max_column} cols)")
-            for i, (row, frow) in enumerate(zip(ws.iter_rows(values_only=True), wsf.iter_rows(values_only=True))):
+            for i, (row, frow) in enumerate(zip(ws.iter_rows(values_only=True), wsf.iter_rows(values_only=True), strict=False)):
                 if i >= 200:
                     out.append("... (more rows)")
                     break
-                out.append(" | ".join(str(fv) if c is None and isinstance(fv, str) and fv.startswith("=") else ("" if c is None else str(c)) for c, fv in zip(row, frow)))
+                out.append(" | ".join(str(fv) if c is None and isinstance(fv, str) and fv.startswith("=") else ("" if c is None else str(c)) for c, fv in zip(row, frow, strict=False)))
         return "\n".join(out)
     if ext == ".pptx":
         from pptx import Presentation

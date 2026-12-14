@@ -1,7 +1,7 @@
 """What the real session showed: Ollama's XML tool-call error ended a turn, a refused `sudo` was retried again and again, the step limit cut a plan that was going well,
 and `rm -rf .terraform` asked every time in auto mode."""
 import pytest
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage
 
 from atun.core.loop import AgentLoop
 from atun.core.loops import LoopDetector

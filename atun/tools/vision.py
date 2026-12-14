@@ -64,7 +64,7 @@ def load(path: Path) -> Tuple[bytes, str, Tuple[int, int]]:
     except ValueError:
         raise
     except Exception as e:
-        raise ValueError(f"cannot read this image ({type(e).__name__})")
+        raise ValueError(f"cannot read this image ({type(e).__name__})") from e
 
 
 def ocr(png: bytes, lang: str = "eng", run: Callable = subprocess.run, have: Callable = shutil.which) -> Optional[str]:
@@ -79,7 +79,7 @@ def ocr(png: bytes, lang: str = "eng", run: Callable = subprocess.run, have: Cal
         try:
             r = run([exe, str(f), "stdout", "-l", lang, "--psm", "3"], capture_output=True, text=True, timeout=90)
         except Exception as e:
-            raise RuntimeError(f"tesseract did not run ({type(e).__name__})")
+            raise RuntimeError(f"tesseract did not run ({type(e).__name__})") from e
         if r.returncode != 0 or (not (r.stdout or "").strip() and re.search(r"Failed loading language|couldn't load any languages|Error opening data", r.stderr or "")):
             first = next((ln for ln in (r.stderr or "").splitlines() if ln.strip()), f"exit {r.returncode}")
             raise RuntimeError(first[:160] + (" (install the language data: e.g. tesseract-ocr-eng / tesseract-langpack-eng / tesseract-data-eng)"

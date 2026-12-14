@@ -41,7 +41,7 @@ def test_one_always_covers_every_repeat_of_that_command(proj):
     ran, asked = run(s, [build])
     assert asked and not ran[0]                                  # first time: asks (it runs the project's own scripts)
     s.approved.add(prefix_key("npm run build"))                  # the user answered [a]lways / [s]ession
-    ran, asked = run(s, [build, f"cd {proj}/front && npm run test", "npm run lint | head", f"cd /somewhere/else && npm run build"])
+    ran, asked = run(s, [build, f"cd {proj}/front && npm run test", "npm run lint | head", "cd /somewhere/else && npm run build"])
     assert all(ran) and asked == []
 
 

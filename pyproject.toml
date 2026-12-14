@@ -41,9 +41,9 @@ browser = ["playwright>=1.45"]      # browse / browser tools and PDF design: ./i
 dev = ["pytest", "pytest-cov", "ruff", "mypy", "pyte"]
 
 [project.urls]
-Homepage = "https://github.com/atun/atun-code"
-Repository = "https://github.com/atun/atun-code"
-Issues = "https://github.com/atun/atun-code/issues"
+Homepage = "https://github.com/atuncode/atun"
+Repository = "https://github.com/atuncode/atun"
+Issues = "https://github.com/atuncode/atun/issues"
 
 [project.scripts]
 atun = "atun.cli.main:main"

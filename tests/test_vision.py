@@ -29,8 +29,9 @@ def test_load_shrinks_and_rejects_non_images(tmp_path):
     big = make_png(tmp_path, (4000, 2000), "big.png")
     png, kind, size = load(big)
     assert kind == "png" and size == (4000, 2000)
-    from PIL import Image as I
     import io
+
+    from PIL import Image as I
     assert max(I.open(io.BytesIO(png)).size) <= vision.MAX_SIDE
     bad = tmp_path / "x.png"
     bad.write_text("not an image")
@@ -96,7 +97,8 @@ def test_ocr_failure_is_an_error_not_empty_text():
 
 
 def test_ocr_reads_real_text_when_tesseract_works(tmp_path):
-    import shutil, subprocess
+    import shutil
+    import subprocess
     if not shutil.which("tesseract") or subprocess.run(["tesseract", "--list-langs"], capture_output=True, text=True).stdout.count("\n") < 2:
         pytest.skip("tesseract with language data not installed")
     im = Image.new("RGB", (160, 30), "white")

@@ -57,7 +57,7 @@ from atun.ui.render import clear_screen, cyan, dim, green, red, yellow
 from atun.ui.status import StatusLine, fmt_tokens
 from atun.ui.transcript import Transcript, expand_press, header
 
-BUSY_OK = {"status", "tell", "stop", "fg", "bg", "jobs", "job", "kill", "steps", "out", "expand", "view", "export", "help", "quota", "cost", "verbose", "exit", "quit", "q", "dirs", "allow", "revoke", "todo", "approvals", "permissions"}
+BUSY_OK = {"status", "tell", "stop", "fg", "bg", "jobs", "job", "kill", "troupe", "steps", "out", "expand", "view", "export", "help", "quota", "cost", "verbose", "exit", "quit", "q", "dirs", "allow", "revoke", "todo", "approvals", "permissions"}
 CONTINUE_WORDS = re.compile(r"(continue|go on|keep going|carry on|resume|retry|try again|proceed)[.!]?", re.I)
 
 HELP = """ask anything in plain language; the agent reads your code, analyzes, proposes, edits, tests and debugs.
@@ -75,6 +75,7 @@ HELP = """ask anything in plain language; the agent reads your code, analyzes, p
   /approvals [add <cmd>|forget <x|all>]   what you answered "always" to in this project (a program such as pytest, or a command)
   Ctrl+C while it works         it KEEPS working: ask it anything, /tell <instruction>, /bg leave it running, /stop
   /bg <task>   /jobs   /job N   /kill N   background agents: their own conversation, they never ask you anything
+  /bg --fork --name <name> <task>   /troupe   /tell <name> <msg>   a named agent that inherits this conversation and can ask for approval
   /status   /fg   /tell <text>   /stop    what it is doing, watch it, steer it, stop it
   /continue [what to change]    resume a turn that stopped early (Ctrl+C, a limit, a crash, failing checks); also: type "continue"
   /restart                      fresh shell, model connection, tools and skills; the conversation stays
@@ -699,20 +700,41 @@ def repl(root: Optional[Path] = None, mode: Optional[str] = None, plan: bool = F
         if supervise(job) == "done":
             finish_turn(job)
 
-    # ------------------------------------------------------------------ background agents and the jobs list
-    def start_background(task: str) -> None:
-        """/bg <task>: another agent works on it in the background, with its own conversation; it never asks the user anything."""
-        read_only = sess.plan_only or sess.mode == "manual"
+    # ------------------------------------------------------------------ background agents, the troupe and the jobs list
+    def parse_bg_args(arg: str) -> tuple[bool, Optional[str], str]:
+        """`--fork` and `--name NAME`, in any order, before the task text; returns (fork, name, task)."""
+        fork, name, rest = False, None, arg.strip()
+        while rest.startswith("--fork") or rest.startswith("--name"):
+            if rest.startswith("--fork"):
+                fork, rest = True, rest[len("--fork"):].lstrip()
+            else:
+                name, _, rest = rest[len("--name"):].lstrip().partition(" ")
+                name, rest = (name or None), rest.lstrip()
+        return fork, name, rest
+
+    def start_background(task: str, fork: bool = False, name: Optional[str] = None) -> None:
+        """/bg <task>: another agent works on it in the background; it never asks the user anything, unless named (a troupe member),
+        in which case --fork inherits this conversation and its approval questions are parked like any other (/fg answers them)."""
+        read_only = sess.plan_only or (sess.mode == "manual" and not name)    # a named member can ask instead of being muted; /plan always wins
         child = Session(root=sess.root, mode=sess.mode, plan_only=read_only, on_event=lambda m: None)
         child.grants = {k: set(v) for k, v in sess.grants.items()}
         child.approved = set(sess.approved)
         child.scripts_approved = sess.scripts_approved
+        if name:                                  # a troupe member can actually get its edits approved, through the same queue as the main turn
+            child.confirm, child.confirm_edit = sess.confirm, sess.confirm_edit
+            child.ask_user, child.confirm_path = sess.ask_user, sess.confirm_path
+            child.allow_mutating = sess.allow_mutating
         sub = ProjectAgent(child, max_steps=agent.max_steps, llm=agent._llm, attach=False)
-        job = jobs.start("agent", task[:80], lambda: sub.ask(task), agent=sub)
-        print(green(f"  ● background agent #{job.n} started") + dim(f": {task[:70]}"))
+        if fork:
+            sub.history = list(agent.history)     # inherits this conversation verbatim, then diverges: no further context is shared
+        job = jobs.start("agent", task[:80], lambda: sub.ask(task), agent=sub, name=name)
+        who = f"troupe '{job.name}'" if job.name else f"background agent #{job.n}"
+        print(green(f"  ● {who} started") + dim(f" (job #{job.n}){' · inherited this conversation' if fork else ''}: {task[:70]}"))
         print(dim("    " + ("read-only (you are in manual mode): it can investigate but not change anything" if read_only
-                            else f"it works with this session's permissions ({sess.mode}) and never asks you anything; anything that needs approval is refused")
-                  + f" · /jobs · /job {job.n} · /kill {job.n}"))
+                            else f"it works with this session's permissions ({sess.mode})"
+                                 + (" and can ask for approval like any other turn (/fg answers it)" if name
+                                    else " and never asks you anything; anything that needs approval is refused"))
+                  + f" · /jobs · /job {job.n} · /kill {job.n}" + (f" · /tell {job.name} ..." if job.name else "")))
         if get_settings().provider == "ollama" and not turn.get("shared_said"):
             turn["shared_said"] = True
             print(dim("    note: it shares the local model with this conversation, so both get slower while it runs"))
@@ -721,14 +743,15 @@ def repl(root: Optional[Path] = None, mode: Optional[str] = None, plan: bool = F
         j.announced = True
         if j.agent is not None:
             sess.artifacts.update(j.agent.sess.artifacts)
+        who = f"troupe '{j.name}'" if j.name else f"background agent #{j.n}"
         if j.error is None:
             text = str(j.result or "").strip()
-            print(green(f"  ● background agent #{j.n} finished") + dim(f" ({fmt_duration(j.elapsed())}): {j.title[:60]}  /job {j.n} shows its answer"))
-            agent.notes.append(f"Background agent #{j.n} ({j.title[:80]!r}) finished: {text[:700]}")
+            print(green(f"  ● {who} finished") + dim(f" ({fmt_duration(j.elapsed())}): {j.title[:60]}  /job {j.n} shows its answer"))
+            agent.notes.append(f"Background agent #{j.n}{f' ({j.name})' if j.name else ''} ({j.title[:80]!r}) finished: {text[:700]}")
         else:
             how = "stopped" if isinstance(j.error, KeyboardInterrupt) else f"failed ({type(j.error).__name__}: {str(j.error)[:100]})"
-            print(yellow(f"  ● background agent #{j.n} {how}") + dim(f": {j.title[:60]}"))
-            agent.notes.append(f"Background agent #{j.n} ({j.title[:80]!r}) {how}.")
+            print(yellow(f"  ● {who} {how}") + dim(f": {j.title[:60]}"))
+            agent.notes.append(f"Background agent #{j.n}{f' ({j.name})' if j.name else ''} ({j.title[:80]!r}) {how}.")
 
     def collect_finished() -> bool:
         """Report what finished while the prompt was free. True when something was printed."""
@@ -789,16 +812,29 @@ def repl(root: Optional[Path] = None, mode: Optional[str] = None, plan: bool = F
             now = ""
             if j.alive and j.agent is not None:
                 now = " — " + (j.agent.activity.now_line() or "thinking")[:60]
-            kind = "this conversation" if j.kind == "turn" else "background agent"
+            kind = "this conversation" if j.kind == "turn" else (f"troupe '{j.name}'" if j.name else "background agent")
             rows.append(f"  {mark} #{j.n} {kind} · {j.status()} {fmt_duration(j.elapsed())} · {j.title[:50]}{now}")
         print("\n".join(rows) if rows else dim("  no jobs. /bg <task> starts a background agent; Ctrl+C while the agent works leaves it running."))
+
+    def show_troupe() -> None:
+        """/troupe: the named background agents, addressable later with /tell <name> ...."""
+        named = [j for j in jobs.roster() if j.name]
+        if not named:
+            print(dim("  no troupe members. /bg --fork --name <name> <task> starts one, inheriting this conversation."))
+            return
+        mark = {"running": green("●"), "finished": green("✓"), "stopped": yellow("■"), "failed": red("✗")}
+        for j in named:
+            now = " — " + (j.agent.activity.now_line() or "thinking")[:60] if j.alive and j.agent is not None else ""
+            print(f"  {mark[j.status()]} '{j.name}' #{j.n} · {j.status()} {fmt_duration(j.elapsed())} · {j.title[:50]}{now}")
+        print(dim("  /tell <name> <message> talks to one · /job N its full answer · /jobs every job, named or not"))
 
     def show_job(n: int) -> None:
         j = jobs.get(n)
         if j is None:
             print(red(f"  no job #{n}: /jobs lists them"))
             return
-        print(f"  #{j.n} {j.kind} · {j.status()} · {fmt_duration(j.elapsed())} · {j.title}")
+        named = f" '{j.name}'" if j.name else ""
+        print(f"  #{j.n} {j.kind}{named} · {j.status()} · {fmt_duration(j.elapsed())} · {j.title}")
         if j.agent is not None:
             print(dim("  " + j.agent.activity.report(j.agent.sess.todos).replace("\n", "\n  ")))
         if not j.alive:
@@ -1429,10 +1465,17 @@ def repl(root: Optional[Path] = None, mode: Optional[str] = None, plan: bool = F
                     print(dim(f"  {r['model']:<26} fallback, unlimited"))
         elif cmd == "bg":
             if arg:
-                start_background(arg)
+                fork, bg_name, task = parse_bg_args(arg)
+                if task:
+                    start_background(task, fork=fork, name=bg_name)
+                else:
+                    print(red("  /bg --fork --name <name> <task>   the task text is missing"))
             else:
                 print(dim("  /bg <task>   start a background agent (its own conversation; it never asks you anything)"))
+                print(dim("  /bg --fork --name <name> <task>   a named troupe member: inherits this conversation, can ask for approval, /tell <name> ... later"))
                 print(dim("  Ctrl+C while the agent works keeps it running; then /bg leaves it in the background and frees the prompt"))
+        elif cmd == "troupe":
+            show_troupe()
         elif cmd == "jobs":
             show_jobs()
         elif cmd == "job":
@@ -1441,12 +1484,27 @@ def repl(root: Optional[Path] = None, mode: Optional[str] = None, plan: bool = F
             job_n = int(arg) if arg.isdigit() else 0
             print(dim(f"  stopping #{job_n}") if jobs.kill(job_n) else red(f"  no running job #{arg or '?'}: /jobs lists them"))
         elif cmd == "tell":
-            print(dim("  → sent: it sees this before its next step") if arg and agent.steer(arg) else dim("  nothing is running, or nothing to tell: /tell <instruction>"))
+            tell_name, _, rest = arg.partition(" ")
+            member = jobs.by_name(tell_name) if tell_name else None
+            if member is not None and member.agent is not None and not rest:
+                print(dim(f"  /tell {tell_name} <message>   the message is missing"))
+            elif member is not None and member.agent is not None and member.alive:
+                member.agent.steer(rest)                  # the same "it sees this before its next step" queuing /tell gives the main turn
+                print(dim(f"  → sent to '{member.name}': it sees this before its next step"))
+            elif member is not None and member.agent is not None:                      # finished: resume it with what it already knows
+                resumed, resumed_msg = member.agent, rest
+                jobs.start("agent", rest[:80], lambda: resumed.ask(resumed_msg), agent=member.agent, name=member.name)
+                print(dim(f"  → '{member.name}' is back on it (it keeps what it already knows) · /job to see the new answer"))
+            else:
+                print(dim("  → sent: it sees this before its next step") if arg and agent.steer(arg) else dim("  nothing is running, or nothing to tell: /tell <instruction> · /tell <troupe-name> <message>"))
         elif cmd == "stop":
             print(dim("  stopping: what was done is kept, /continue resumes it") if agent.cancel() else dim("  nothing is running"))
         elif cmd == "fg":
             j = turn["job"]
-            if j is None or not j.alive:
+            if (j is None or not j.alive) and approvals.waiting():       # a troupe member is parked, with no main turn to /fg back into
+                approvals.serve()
+                turn["waiting_said"] = None
+            elif j is None or not j.alive:
                 print(dim("  nothing is running in the background" + ("" if not jobs.running() else ": /job N shows a background agent")))
             else:
                 print(dim("  watching it again (Ctrl+C asks it things, leaves it, or stops it)"))

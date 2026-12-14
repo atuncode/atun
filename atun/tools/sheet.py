@@ -104,7 +104,7 @@ def parse(content: str) -> List[Sheet]:
     if len(parts) == 1:
         return [Sheet("Sheet1", _csv_rows(text))]
     sheets = [Sheet("Sheet1", _csv_rows(parts[0]))] if parts[0].strip() else []
-    for name, body in zip(parts[1::2], parts[2::2]):
+    for name, body in zip(parts[1::2], parts[2::2], strict=False):
         sheets.append(Sheet(name, _csv_rows(body)))
     return sheets
 
@@ -223,7 +223,7 @@ def build(sheets: List[Sheet], f: Path) -> str:
             def idx(x: Any) -> int:
                 if isinstance(x, int):
                     return x
-                return next((i + 1 for i, h in enumerate(header) if h.lower() == str(x).lower()), 0)
+                return next((i + 1 for i, h in enumerate(header) if h.lower() == str(x).lower()), 0)  # noqa: B023 (called within this same iteration, never deferred)
             ys = [idx(y) for y in (ch.get("y") or [])] or [i for i in range(2, width + 1) if cols[i - 1][0] and all(k in ("int", "number", "currency") for k in cols[i - 1][0])][:3]
             xi = idx(ch.get("x", 1)) or 1
             for yi in [y for y in ys if y]:
