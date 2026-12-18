@@ -30,7 +30,8 @@ def test_disallowed_page_is_refused_and_allowed_one_is_not():
 def test_robots_is_fetched_once_per_host():
     op = opener_for("User-agent: *\nDisallow:\n")
     p = Politeness(op, "ua")
-    p.allowed("https://x.org/a"); p.allowed("https://x.org/b")
+    p.allowed("https://x.org/a")
+    p.allowed("https://x.org/b")
     assert len(op.calls) == 1
 
 
@@ -52,7 +53,9 @@ def test_override_env(monkeypatch):
 def test_same_host_is_paced_and_crawl_delay_is_honoured():
     now = [100.0]
     slept = []
-    def sleep(s): slept.append(s); now[0] += s
+    def sleep(s):
+        slept.append(s)
+        now[0] += s
     p = Politeness(opener_for("User-agent: *\nCrawl-delay: 3\n"), "ua", clock=lambda: now[0], sleep=sleep)
     p.allowed("https://x.org/a")
     assert p.wait("https://x.org/a") == 0                 # first hit: no wait

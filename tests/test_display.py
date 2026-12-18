@@ -12,7 +12,7 @@ def lines_with(out: str, needle: str):
     return [ln for ln in out.splitlines() if needle in ln]
 
 
-def test_a_silent_step_is_one_line_in_plain_words(drive, proj):
+def test_a_silent_step_is_one_line_in_plain_words(drive, proj):  # noqa: F811
     llm = ScriptedLLM([call("read_file", path="a.py"), say("It sets x to 1.")])
     code, out = drive(proj, ["what is in a.py", "/exit"], llm=llm, mode="auto")
     step = lines_with(out, "[1]")
@@ -21,7 +21,7 @@ def test_a_silent_step_is_one_line_in_plain_words(drive, proj):
     assert len(lines_with(out, "a.py")) <= 3                      # the step line, the prompt echo, nothing repeated
 
 
-def test_when_the_model_says_what_it_does_the_step_keeps_its_short_header(drive, proj):
+def test_when_the_model_says_what_it_does_the_step_keeps_its_short_header(drive, proj):  # noqa: F811
     narrated = AIMessage(content="I will read a.py to see the value.", tool_calls=[{"name": "read_file", "args": {"path": "a.py"}, "id": "n1", "type": "tool_call"}])
     llm = ScriptedLLM([narrated, say("x is 1.")])
     code, out = drive(proj, ["look", "/exit"], llm=llm, mode="auto")
@@ -29,7 +29,7 @@ def test_when_the_model_says_what_it_does_the_step_keeps_its_short_header(drive,
     assert len(lines_with(out, "[1]")) == 1 and "read a.py" in lines_with(out, "[1]")[0]
 
 
-def test_a_task_list_update_shows_the_list_once_without_raw_arguments(drive, proj):
+def test_a_task_list_update_shows_the_list_once_without_raw_arguments(drive, proj):  # noqa: F811
     llm = ScriptedLLM([call("todo_write", tasks="- [x] read the code\n- [x] fix it\n- [x] run the build"), say("All three are done.")])
     code, out = drive(proj, ["plan it", "/exit"], llm=llm, mode="auto")
     assert "tasks='" not in out and "tasks=" not in out
@@ -38,7 +38,7 @@ def test_a_task_list_update_shows_the_list_once_without_raw_arguments(drive, pro
     assert len(lines_with(out, "[1]")) == 1 and "task list" in lines_with(out, "[1]")[0]
 
 
-def test_a_todo_nudge_is_one_line_plus_the_list_not_two_messages(drive, proj):
+def test_a_todo_nudge_is_one_line_plus_the_list_not_two_messages(drive, proj):  # noqa: F811
     llm = ScriptedLLM([call("todo_write", tasks="- [ ] a\n- [ ] b"), say("planned"), call("todo_write", tasks="- [x] a\n- [x] b"), say("all done")])
     code, out = drive(proj, ["do a and b", "/exit"], llm=llm, mode="auto")
     nudges = lines_with(out, "keeping it going")
@@ -50,7 +50,7 @@ def test_a_todo_nudge_is_one_line_plus_the_list_not_two_messages(drive, proj):
     assert len(rows) >= 2 and len({ln[:len(ln) - len(ln.lstrip())] for ln in rows}) == 1        # the list looks the same wherever it appears
 
 
-def test_an_empty_ending_says_it_asks_for_the_report(drive, proj):
+def test_an_empty_ending_says_it_asks_for_the_report(drive, proj):  # noqa: F811
     llm = ScriptedLLM([call("list_dir", path="."), say(""), say("The folder has a.py.")])
     code, out = drive(proj, ["what is here", "/exit"], llm=llm, mode="auto")
     assert lines_with(out, "asking it for the report") and "The folder has a.py." in out

@@ -98,9 +98,9 @@ def test_labels_never_overlap_each_other_an_icon_or_a_group_title():
 def test_a_label_sits_on_its_own_edge_not_somewhere_else():
     svg, nodes, groups, routes, canvas = drawn(SPEC)
     by_edge = {id(e): pts for e, pts in routes}
-    for e, mx, my, w in place_pills(nodes, routes, groups):
+    for e, mx, my, _w in place_pills(nodes, routes, groups):
         pts = by_edge[id(e)]
-        near = min(abs(mx - px) + abs(my - py) for (ax, ay), (bx, by) in zip(pts, pts[1:])
+        near = min(abs(mx - px) + abs(my - py) for (ax, ay), (bx, by) in zip(pts, pts[1:], strict=False)
                    for px, py in ((ax + (bx - ax) * t / 10, ay + (by - ay) * t / 10) for t in range(11)))
         assert near < 40, (e.get("label"), near)           # the HTTP label used to float 100px away above its group
 
@@ -136,7 +136,7 @@ def test_a_label_on_a_jogged_edge_sits_on_the_edge_line_not_below_the_group():
                       {"id": "c", "label": "Cache", "icon": "database"}, {"id": "d", "label": "DB", "icon": "database"}],
             "edges": [{"from": "a", "to": "b", "label": "REST", "step": 5}, {"from": "a", "to": "c", "label": "x"}, {"from": "a", "to": "d", "label": "y"}]}
     svg, nodes, groups, routes, canvas = render_svg(spec, lambda n: None)
-    for e, mx, my, w in place_pills(nodes, routes, groups):
+    for e, mx, my, _w in place_pills(nodes, routes, groups):
         if e.get("label") == "REST":
             a, b = nodes["a"], nodes["b"]
             assert abs(my - a.anchor_y) < 30 and a.box.x < mx < b.box.x + NODE_W                  # beside the two icons, inside their row

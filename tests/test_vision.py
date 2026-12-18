@@ -47,7 +47,8 @@ class FakeLLM:
     def __init__(self): self.seen = None
     def invoke(self, msgs):
         self.seen = msgs[0].content
-        class R: content = "<think>hm</think>A white box with the text HELLO 42"
+        class R:
+            content = "<think>hm</think>A white box with the text HELLO 42"
         return R()
 
 
@@ -90,7 +91,10 @@ def test_tool_rejects_missing_and_bad_files(tool_for, tmp_path):
 
 
 def test_ocr_failure_is_an_error_not_empty_text():
-    class R: returncode = 1; stdout = ""; stderr = "Error opening data file /x/eng.traineddata\n"
+    class R:
+        returncode = 1
+        stdout = ""
+        stderr = "Error opening data file /x/eng.traineddata\n"
     with pytest.raises(RuntimeError) as e:
         ocr(b"x", run=lambda *a, **k: R(), have=lambda n: "/usr/bin/tesseract")
     assert "language data" in str(e.value)

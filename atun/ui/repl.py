@@ -1493,7 +1493,7 @@ def repl(root: Optional[Path] = None, mode: Optional[str] = None, plan: bool = F
                 print(dim(f"  → sent to '{member.name}': it sees this before its next step"))
             elif member is not None and member.agent is not None:                      # finished: resume it with what it already knows
                 resumed, resumed_msg = member.agent, rest
-                jobs.start("agent", rest[:80], lambda: resumed.ask(resumed_msg), agent=member.agent, name=member.name)
+                jobs.start("agent", rest[:80], lambda resumed=resumed, resumed_msg=resumed_msg: resumed.ask(resumed_msg), agent=member.agent, name=member.name)
                 print(dim(f"  → '{member.name}' is back on it (it keeps what it already knows) · /job to see the new answer"))
             else:
                 print(dim("  → sent: it sees this before its next step") if arg and agent.steer(arg) else dim("  nothing is running, or nothing to tell: /tell <instruction> · /tell <troupe-name> <message>"))

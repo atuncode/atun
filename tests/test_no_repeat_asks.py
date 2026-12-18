@@ -235,7 +235,7 @@ def test_scripts_approved_never_covers_destructive_or_secret_commands(proj, mode
                 'python3 -c "\nimport os\n" && terraform apply -auto-approve',
                 'python3 -c "\nimport os\n" && git push origin main'):
         asked = []
-        s.confirm = lambda c, r: (asked.append(c) or False)
+        s.confirm = lambda c, r, asked=asked: (asked.append(c) or False)
         assert authorize(s, cmd)[0] is not None and asked              # still asks (and is refused here)
 
 
