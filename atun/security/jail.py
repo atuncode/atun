@@ -11,6 +11,7 @@ import os
 import re
 import shlex
 import shutil
+import sys
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Set
 
@@ -30,8 +31,11 @@ def sensitive_paths() -> List[str]:
     except Exception:
         pass
     return out
-# Always readable/executable, never writable: toolchains and system binaries.
-EXEC_DIRS = ["/bin", "/sbin", "/usr/bin", "/usr/sbin", "/usr/local/bin", "/usr/lib", "/usr/lib64", "/lib", "/lib64"]
+# Always readable/executable, never writable: toolchains and system binaries. The interpreter atun itself runs
+# under is included wherever it lives (a venv, pyenv/asdf shim, or a CI toolcache like /opt/hostedtoolcache):
+# it is already trusted by definition, so running it should never need a jail grant.
+EXEC_DIRS = ["/bin", "/sbin", "/usr/bin", "/usr/sbin", "/usr/local/bin", "/usr/lib", "/usr/lib64", "/lib", "/lib64",
+             str(Path(sys.executable).resolve().parent)]
 ALWAYS_OK = {"/dev/null", "/dev/stdin", "/dev/stdout", "/dev/stderr", "/dev/zero", "/dev/tty"}
 JAIL_LEVELS = ("off", "paths", "bwrap")     # weakest first
 _GLOB = re.compile(r"[*?\[]")

@@ -319,17 +319,25 @@ def _az(t: List[str]) -> Tuple[str, str]:
     return ASK, f"az {' '.join(pos[:3])} may change cloud resources"
 
 
+def deny_reason(text: str) -> Optional[str]:
+    """Scan arbitrary text (a command line, or a whole script's source) for the hard deny-list. None if clean."""
+    for pat in _DENY:
+        if re.search(pat, text):
+            if re.search(r"\bsudo\b", text):
+                return ("blocked by safety policy: atun never runs sudo, in any mode. Do NOT retry it or a variant (sudo -n ...). If the work needs it, for example a file "
+                        "owned by root, tell the user the exact command to run themselves (`sudo chown $USER <path>`), then continue once they say it is done.")
+            return "blocked by safety policy (always refused: do not retry it or a variant; do the rest, or tell the user what they would need to run)"
+    return None
+
+
 def classify(cmd: str) -> Tuple[str, str]:
     """-> (ALLOW|ASK|DENY, reason)."""
     c = cmd.strip()
     if not c:
         return DENY, "empty command"
-    for pat in _DENY:
-        if re.search(pat, c):
-            if re.search(r"\bsudo\b", c):
-                return DENY, ("blocked by safety policy: atun never runs sudo, in any mode. Do NOT retry it or a variant (sudo -n ...). If the work needs it, for example a file "
-                              "owned by root, tell the user the exact command to run themselves (`sudo chown $USER <path>`), then continue once they say it is done.")
-            return DENY, "blocked by safety policy (always refused: do not retry it or a variant; do the rest, or tell the user what they would need to run)"
+    why = deny_reason(c)
+    if why is not None:
+        return DENY, why
     if not _tokens(c):
         return ASK, "unparseable command"
     if _META.search(c):                                   # a pipeline or list is as safe as its parts: all read-only = read-only

@@ -52,9 +52,12 @@ def make_script_tools(sess: Session, hooked) -> list:
         if not lang.available:
             return f"error: {lang.name} is not installed here ({lang.tool} not found). Supported and installed: " + \
                    ", ".join(n for n, l in LANGS.items() if l.available)
-        from atun.security.permissions import METADATA_RX
+        from atun.security.permissions import METADATA_RX, deny_reason
         if METADATA_RX.search(code):
             return "DENIED: this script reaches a cloud metadata address (a machine's own credentials). Scripts may not do that."
+        why = deny_reason(code)                 # the hard deny-list (sudo, mkfs, rm -rf /, ...) must see the script's own body,
+        if why is not None:                     # not just the `bash <scriptfile>` wrapper that runs it
+            return f"DENIED: {why}"
         keep = re.sub(r"[^A-Za-z0-9_.-]", "-", save_as.strip())[:60]
         if keep:
             rundir = sess.root / ".atun" / "scripts" / keep

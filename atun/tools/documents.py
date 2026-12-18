@@ -55,6 +55,9 @@ def read_document(f: Path, limit: int = 12000) -> str:
         r = subprocess.run(["pandoc", "-t", "markdown", "--wrap=none", str(f)], capture_output=True, text=True, timeout=60)
         if r.returncode == 0:
             return r.stdout
+    if ext == ".docx":                              # no pandoc (or it failed): a .docx is a zip, never readable as plain text
+        from docx import Document
+        return "\n".join(p.text for p in Document(str(f)).paragraphs)
     return f.read_text(errors="replace")
 
 
@@ -126,6 +129,8 @@ def write_document(f: Path, content: str, root: Optional[Path] = None, theme: st
     if ext in (".md", ".markdown", ".txt", ".rst"):
         f.write_text(content)
         return "text file"
+    if ext != ".pdf" and ext not in PANDOC_OUT:
+        raise ValueError(f"unsupported type {ext}; use .docx .pdf .odt .html .rtf .epub .pptx .xlsx .csv .md")
     pandoc = shutil.which("pandoc")
     if not pandoc:
         raise ValueError("pandoc is not installed; cannot create " + ext)
