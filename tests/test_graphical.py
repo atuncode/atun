@@ -27,12 +27,19 @@ class FakeGui:
     def hover(self, selector="", text=""): self.log.append(("hover", selector, text))
     def mouse(self, x, y, click=False): self.log.append(("mouse", x, y, click))
     def select(self, selector, option): self.log.append(("select", selector, option))
+    def open_list(self, selector):
+        self.log.append(("options", selector))
+        return [[1, "Small", False], [2, "Large", True]]
     def wait(self, selector="", ms=1000):
         self.log.append(("wait", selector, ms))
         return selector != "#never"
-    def images(self):
+    def images(self, offset=0):
+        self.log.append(("images", offset))
         return [[1, 513, 598, "https://encrypted-tbn0.gstatic.com/images?q=x", "flower"], [2, 200, 150, "inline image", ""]]
-    def elements(self): return [[1, "a", "Tuna", "https://shop.example/i/1"], [2, "input:text", "search", ""]]
+    def image_at(self, x, y):
+        self.log.append(("imageat", x, y))
+        return [1, 400, 300, "https://img.example/under-pointer.jpg", ""] if (x, y) == (10, 10) else None
+    def elements(self): return [[1, "a", "Tuna", "https://shop.example/i/1", ""], [2, "input:text", "search", "", 'value="tuna"']]
     def tabs(self): return [[1, "Shop", "https://shop.example", False], [2, "Cart", "https://shop.example/cart", True]]
     def new_tab(self, url=""): self.log.append(("newtab", url))
     def switch_tab(self, i): self.log.append(("tab", i))
@@ -112,7 +119,7 @@ def test_close_and_blocked_requests_are_reported(env):
 def test_elements_then_act_by_ref(env):
     s, b = env
     out = b.invoke({"action": "elements"})
-    assert "[1] a 'Tuna'" in out and "[2] input:text" in out and "2 interactive elements" in out
+    assert "[1] a 'Tuna'" in out and "[2] input:text" in out and "2 interactive elements" in out and 'value="tuna"' in out
     b.invoke({"action": "click", "ref": 1})
     b.invoke({"action": "type", "ref": 2, "text": "tuna", "key": "Enter"})
     b.invoke({"action": "hover", "ref": 1})
@@ -210,6 +217,24 @@ def test_images_lists_largest_first_with_refs_for_download(env):
     s, b = env
     out = b.invoke({"action": "images"})
     assert "[1] 513x598 https://encrypted-tbn0.gstatic.com" in out and "[2] 200x150 inline image" in out and "download with ref=N" in out
+    assert "offset 0" in out
+    b.invoke({"action": "images", "amount": 20})
+    assert ("images", 20) in s.gui_driver.log
+
+
+def test_imageat_finds_or_reports_nothing_there(env):
+    s, b = env
+    out = b.invoke({"action": "imageat", "x": 10, "y": 10})
+    assert "[1] 400x300 https://img.example/under-pointer.jpg" in out and "ref=1" in out
+    assert "no image at" in b.invoke({"action": "imageat", "x": 1, "y": 1})
+    assert "needs x and y" in b.invoke({"action": "imageat"})
+
+
+def test_options_opens_a_dropdown_and_lists_its_entries(env):
+    s, b = env
+    out = b.invoke({"action": "options", "selector": "#size"})
+    assert "[1] 'Small'" in out and "[2] 'Large' (selected)" in out and ("options", "#size") in s.gui_driver.log
+    assert "needs ref or selector" in b.invoke({"action": "options"})
 
 
 def asked(s, answer):

@@ -27,7 +27,8 @@ from atun.tools.chrome import (  # noqa: F401  (re-exported: tests and callers i
 from atun.tools.common import cut as _cut
 from atun.tools.web import UNTRUSTED, check_url, scrub
 
-PASSIVE = ("open", "read", "links", "extract", "scroll", "back", "close", "elements", "hover", "move", "wait", "tabs", "tab", "newtab", "closetab", "human", "cookies", "images", "copy", "compose")
+PASSIVE = ("open", "read", "links", "extract", "scroll", "back", "close", "elements", "hover", "move", "wait", "tabs", "tab", "newtab", "closetab",
+           "human", "cookies", "images", "imageat", "options", "copy", "compose")
 ACTIVE = ("click", "type", "press", "screenshot", "select", "clickat", "download", "paste", "upload")
 
 COMMIT_LABEL = re.compile(r"^\W*(send( message| now| email)?|enviar( mensaje| correo)?|submit( application| form)?|easy apply|apply( now| for this job)?|"
@@ -80,7 +81,7 @@ def make_graphical_tools(sess: Session, hooked) -> list:
     @tool
     @hooked
     def browser(action: str, url: str = "", selector: str = "", text: str = "", key: str = "", amount: int = 0, path: str = "", max_chars: int = 3000, ref: int = 0, x: int = -1, y: int = -1, to: str = "", subject: str = "", body: str = "") -> str:
-        """Drive a real, visible browser window (the user can watch it) that stays open between calls. Typical flow: open (url) -> elements (numbered list of buttons, links and fields) -> click/type with ref=N -> read. Actions: open, read (visible text), elements, links, extract (selector), click (ref=N, selector, or text= visible label), type (ref/selector, text; key=Enter submits), press (key), hover (ref/selector/text), move (x, y: pixel position of the mouse pointer), clickat (x, y), select (ref/selector, text=option label), wait (selector, or amount=ms), scroll (amount px, default 600, negative = up), back, images (the largest pictures on the page with ref numbers: click a search result, then `images`, then download ref=N), cookies (accept a cookie banner; `open` already tries it), human (robot check: waits up to amount seconds, default 120, while the user solves it by hand in the window), tabs, tab (amount=tab number), newtab (url), closetab, download (url=, or ref/selector of an image or link; path= file name in the project, extension added from the type if missing), compose (Gmail draft: to, subject, body; opens it filled in, never sends), copy (ref/selector, or the current selection: the text is kept for paste and returned), paste (ref/selector: types the copied text), upload (ref/selector of a file input or an Attach/Upload button, path= a file such as a CV in the project or an allowed folder), screenshot (path= a .png in the project), close. Buttons that send, submit, apply, post, pay or delete (Send, Easy Apply, Submit application...) always ask the user first; never look for another way around a refusal. To write in a long field use type; a draft is finished only when the user has pressed Send or approved it. Each action returns the page's title, URL and visible text afterwards. Use it for sites that need JavaScript, clicking through, forms or a login the user does by hand; for searching the internet use `web`. Open URLs from search results, never guessed ones."""
+        """Drive a real, visible browser window (the user can watch it) that stays open between calls. Typical flow: open (url) -> elements (numbered list of buttons, links and fields) -> click/type with ref=N -> read. Actions: open, read (visible text), elements (buttons, links and fields, each with its current value/checked/selected state so you can see what a form already holds before touching it), links, extract (selector), click (ref=N, selector, or text= visible label), type (ref/selector, text; key=Enter submits), press (key), hover (ref/selector/text), move (x, y: pixel position of the mouse pointer), clickat (x, y), select (ref/selector for the dropdown, text=option label: works on a native <select> and, by opening it like a click would, on the floating list most sites render instead), options (ref/selector of a dropdown/combobox: opens it and lists its options with ref numbers, without picking one — use this first when `select` can't find a matching label, then click ref=N), wait (selector, or amount=ms), scroll (amount px, default 600, negative = up), back, images (the largest pictures on the page with ref numbers, 20 at a time; click a search result, then `images`, then download ref=N; pass amount=20/40/... for more if the one you want isn't shown), imageat (x, y: the exact image under that point, given ref=1, for when you've located it in a screenshot rather than the `images` list), cookies (accept a cookie banner; `open` already tries it), human (robot check: waits up to amount seconds, default 120, while the user solves it by hand in the window), tabs, tab (amount=tab number), newtab (url), closetab, download (url=, or ref/selector of an image or link; path= file name in the project, extension added from the type if missing), compose (Gmail draft: to, subject, body; opens it filled in, never sends), copy (ref/selector, or the current selection: the text is kept for paste and returned), paste (ref/selector: types the copied text), upload (ref/selector of a file input or an Attach/Upload button, path= a file such as a CV in the project or an allowed folder), screenshot (path= a .png in the project), close. Buttons that send, submit, apply, post, pay or delete (Send, Easy Apply, Submit application...) always ask the user first; never look for another way around a refusal. To write in a long field use type; a draft is finished only when the user has pressed Send or approved it. A password field's current value is never echoed back, only whether it has one. Each action returns the page's title, URL and visible text afterwards. Use it for sites that need JavaScript, clicking through, forms or a login the user does by hand; for searching the internet use `web`. Open URLs from search results, never guessed ones."""
         a = action.strip().lower()
         if a not in PASSIVE + ACTIVE:
             return f"error: unknown action {action!r}; use one of {', '.join(PASSIVE + ACTIVE)}"
@@ -126,7 +127,8 @@ def make_graphical_tools(sess: Session, hooked) -> list:
                     f"{i}. {' / '.join(it['text'].split(chr(10)))[:300]}" + (f"  [{(it['href'] or it['src'])[:200]}]" if it.get("href") or it.get("src") else "")
                     for i, it in enumerate(items, 1)))
             if a == "elements":
-                rows = [f"[{n}] {kind} {label!r}" + (f" -> {href}" if href else "") for n, kind, label, href in g.elements()]
+                rows = [f"[{n}] {kind} {label!r}" + (f" -> {href}" if href else "") + (f"  ({state})" if state else "")
+                        for n, kind, label, href, state in g.elements()]
                 return UNTRUSTED + scrub(f"{len(rows)} interactive elements (use ref=N; numbers change when the page does):\n" + "\n".join(rows))
             if a == "cookies":
                 said = g.accept_cookies()
@@ -135,8 +137,27 @@ def make_graphical_tools(sess: Session, hooked) -> list:
                 ok = g.wait_human(amount or 120)
                 return describe(sess, g, lim) if ok else "the robot check is still there after waiting: tell the user plainly that the page is blocked by it and what they can do (solve it in the window and ask you to continue, or use another source)"
             if a == "images":
-                rows = [f"[{n}] {w}x{h} {src} {alt!r}" for n, w, h, src, alt in g.images()]
-                return UNTRUSTED + scrub(f"{len(rows)} largest images (biggest first; use download with ref=N, numbers replace the `elements` ones):\n" + "\n".join(rows))
+                off = max(0, amount)
+                items = g.images(off)
+                rows = [f"[{n}] {w}x{h} {src} {alt!r}" for n, w, h, src, alt in items]
+                more = f" (there may be more: call images again with amount={off + 20} if you don't see the one you want)" if len(items) == 20 else ""
+                return UNTRUSTED + scrub(f"{len(rows)} images from offset {off} (biggest first; use download with ref=N, numbers replace the `elements` ones){more}:\n" + "\n".join(rows))
+            if a == "imageat":
+                if x < 0 or y < 0:
+                    return "error: imageat needs x and y (pixels from the top-left of the page window)"
+                row = g.image_at(x, y)
+                if not row:
+                    return f"no image at ({x}, {y}); move the pointer there first, or use action=images to list them instead"
+                n, w, h, src, alt = row
+                return UNTRUSTED + scrub(f"[{n}] {w}x{h} {src} {alt!r} (ref={n}; download it with action=download ref={n})")
+            if a == "options":
+                if not selector:
+                    return "error: options needs ref or selector of the dropdown/combobox trigger"
+                rows = g.open_list(selector)
+                if not rows:
+                    return "no options found after opening it; it may be a native <select> (use action=select) or markup atun doesn't recognise — try action=elements or read instead"
+                return UNTRUSTED + scrub(f"{len(rows)} options (click ref=N, or use action=select text=<label>):\n" +
+                                          "\n".join(f"[{n}] {label!r}" + (" (selected)" if sel else "") for n, label, sel in rows))
             if a == "compose":
                 if not (to or subject or body):
                     return "error: compose needs to=, subject= and/or body="

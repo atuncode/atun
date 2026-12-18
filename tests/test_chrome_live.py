@@ -16,7 +16,16 @@ PAGE = """<html><title>T</title><body style="height:1500px">
 <select onchange="document.getElementById('o').textContent='sel '+this.value"><option>A</option><option>Big</option></select>
 <div id=h onmouseover="document.getElementById('o').textContent='hovered'" style="width:100px;height:40px">hover</div>
 <input id=f type=file onchange="document.getElementById('o').textContent='file '+this.files[0].name">
+<input id=cb type=checkbox>
 <textarea id=t></textarea>
+<div id=combo>
+  <div id=combobtn role=combobox tabindex=0 aria-haspopup=listbox aria-expanded=false
+    onclick="this.setAttribute('aria-expanded','true');document.getElementById('lb').style.display='block'">Choose a size</div>
+  <ul id=lb role=listbox style="display:none">
+    <li role=option onclick="document.getElementById('o').textContent='picked '+this.textContent;document.getElementById('lb').style.display='none';document.getElementById('combobtn').setAttribute('aria-expanded','false')">Small</li>
+    <li role=option onclick="document.getElementById('o').textContent='picked '+this.textContent;document.getElementById('lb').style.display='none';document.getElementById('combobtn').setAttribute('aria-expanded','false')">Large</li>
+  </ul>
+</div>
 <img id=im width=200 height=150 src="/pic.svg"><p id=o>start</p></body></html>"""
 SVG = b"<svg xmlns='http://www.w3.org/2000/svg' width='200' height='150'><rect width='200' height='150' fill='pink'/></svg>"
 
@@ -50,13 +59,42 @@ def out(g):
 
 
 def test_elements_click_select_hover_by_ref(g):
-    els = {k: n for n, k, _, _ in g.elements()}
-    g.click(f'[data-atun-ref="{els["button"]}"]')
+    rows = {k: n for n, k, _, _, _ in g.elements()}
+    g.click(f'[data-atun-ref="{rows["button"]}"]')
     assert out(g) == "clicked"
-    g.select(f'[data-atun-ref="{els["select"]}"]', "Big")
+    g.select(f'[data-atun-ref="{rows["select"]}"]', "Big")
     assert out(g) == "sel Big"
     g.hover("#h")
     assert out(g) == "hovered"
+
+
+def test_elements_report_value_and_checked_state(g):
+    g.type("#t", "hi there")
+    rows = {sel: state for _, sel, _, _, state in g.elements()}
+    assert rows["input:checkbox"] == "unchecked"
+    assert rows["textarea"] == 'value="hi there"'
+    g.click("#cb")
+    rows = {sel: state for _, sel, _, _, state in g.elements()}
+    assert rows["input:checkbox"] == "checked"
+
+
+def test_select_opens_a_non_native_dropdown_and_picks_by_label(g):
+    g.select("#combobtn", "Large")
+    assert out(g) == "picked Large"
+
+
+def test_open_list_lists_options_of_an_unopened_dropdown(g):
+    opts = {label: n for n, label, _ in g.open_list("#combobtn")}
+    assert set(opts) == {"Small", "Large"}
+    g.click(f'[data-atun-ref="{opts["Small"]}"]')
+    assert out(g) == "picked Small"
+
+
+def test_image_at_finds_the_picture_under_the_pointer(g):
+    box = g._do(lambda p: p.locator("#im").bounding_box())
+    hit = g.image_at(int(box["x"] + 5), int(box["y"] + 5))
+    assert hit is not None and "pic.svg" in hit[3]
+    assert g.image_at(1, 1) is None                                 # nothing but body text up there
 
 
 def test_new_tab_links_are_followed_and_tabs_can_be_switched(g):

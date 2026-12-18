@@ -19,24 +19,71 @@ from atun.tools.web import check_url, is_local_host
 
 MAX_DOWNLOAD = 25_000_000
 DL_TYPES = ("image/", "application/pdf", "text/", "application/json", "application/zip", "application/octet-stream")
-IMAGES_JS = """() => {
+IMAGES_JS = """(offset) => {
   document.querySelectorAll('[data-atun-ref]').forEach(e => e.removeAttribute('data-atun-ref'));
-  const rows = [...document.images].filter(i => i.naturalWidth >= 150 && i.naturalHeight >= 100 && i.getBoundingClientRect().width > 20)
-    .sort((a, b) => b.naturalWidth * b.naturalHeight - a.naturalWidth * a.naturalHeight).slice(0, 12);
-  return rows.map((i, k) => { i.setAttribute('data-atun-ref', String(k + 1));
-    return [k + 1, i.naturalWidth, i.naturalHeight, (i.currentSrc || i.src).startsWith('data:') ? 'inline image' : (i.currentSrc || i.src).slice(0, 110), (i.alt || '').slice(0, 50)]; });
+  const all = [...document.images].filter(i => i.naturalWidth >= 150 && i.naturalHeight >= 100 && i.getBoundingClientRect().width > 20)
+    .sort((a, b) => b.naturalWidth * b.naturalHeight - a.naturalWidth * a.naturalHeight);
+  return all.slice(offset, offset + 20).map((i, k) => { const n = offset + k + 1; i.setAttribute('data-atun-ref', String(n));
+    return [n, i.naturalWidth, i.naturalHeight, (i.currentSrc || i.src).startsWith('data:') ? 'inline image' : (i.currentSrc || i.src).slice(0, 110), (i.alt || '').slice(0, 50)]; });
+}"""
+IMAGE_AT_JS = """([x, y]) => {
+  const el = document.elementFromPoint(x, y);
+  let img = null;
+  if (el && el.tagName === 'IMG') img = el;
+  else if (el && el.tagName !== 'BODY' && el.tagName !== 'HTML') img = el.closest('img') || el.querySelector('img');   // a thumbnail's wrapping link/div, not a blind page-wide search
+  if (!img) return null;
+  document.querySelectorAll('[data-atun-ref]').forEach(e => e.removeAttribute('data-atun-ref'));
+  img.setAttribute('data-atun-ref', '1');
+  return [1, img.naturalWidth, img.naturalHeight, (img.currentSrc || img.src).startsWith('data:') ? 'inline image' : (img.currentSrc || img.src).slice(0, 110), (img.alt || '').slice(0, 50)];
 }"""
 ELEMENTS_JS = """() => {
   const vis = e => { const r = e.getBoundingClientRect(), st = getComputedStyle(e);
     return r.width > 2 && r.height > 2 && st.visibility !== 'hidden' && st.display !== 'none'; };
   document.querySelectorAll('[data-atun-ref]').forEach(e => e.removeAttribute('data-atun-ref'));
-  const q = 'a[href],button,input:not([type=hidden]),select,textarea,summary,[role=button],[role=link],[role=tab],[role=menuitem],[onclick]';
+  const q = 'a[href],button,input:not([type=hidden]),select,textarea,summary,[role=button],[role=link],[role=tab],[role=menuitem],[role=combobox],[role=checkbox],[role=radio],[onclick]';
   const out = []; let n = 0;
   for (const e of document.querySelectorAll(q)) {
     if (!vis(e) || out.length >= 80) continue;
     e.setAttribute('data-atun-ref', String(++n));
     const label = (e.innerText || e.value || e.getAttribute('aria-label') || e.placeholder || e.title || e.alt || e.name || '').trim().replace(/\\s+/g, ' ').slice(0, 70);
-    out.push([n, e.tagName.toLowerCase() + (e.type && e.tagName === 'INPUT' ? ':' + e.type : ''), label, e.href || '']);
+    const tag = e.tagName.toLowerCase();
+    const bits = [];
+    if (tag === 'input' && (e.type === 'checkbox' || e.type === 'radio')) {
+      bits.push(e.checked ? 'checked' : 'unchecked');
+    } else if (tag === 'input' && e.type === 'password') {
+      if (e.value) bits.push('has value');                     // never echo a password's contents
+    } else if (tag === 'input' || tag === 'textarea') {
+      if (e.value) bits.push('value=' + JSON.stringify(e.value.slice(0, 60)));
+    } else if (tag === 'select') {
+      const opt = e.options[e.selectedIndex];
+      if (opt) bits.push('selected=' + JSON.stringify(opt.text.trim().slice(0, 60)));
+    } else if (e.getAttribute('role') === 'checkbox' || e.getAttribute('role') === 'radio') {
+      bits.push(e.getAttribute('aria-checked') === 'true' ? 'checked' : 'unchecked');
+    } else if (e.hasAttribute('aria-expanded')) {
+      bits.push(e.getAttribute('aria-expanded') === 'true' ? 'expanded' : 'collapsed');
+    }
+    if (e.required || e.getAttribute('aria-required') === 'true') bits.push('required');
+    if (e.getAttribute('aria-invalid') === 'true') bits.push('invalid');
+    out.push([n, tag + (e.type && tag === 'input' ? ':' + e.type : ''), label, e.href || '', bits.join(', ')]);
+  }
+  return out;
+}"""
+OPTIONS_JS = """() => {
+  document.querySelectorAll('[data-atun-ref]').forEach(e => e.removeAttribute('data-atun-ref'));
+  const vis = e => { const r = e.getBoundingClientRect(), st = getComputedStyle(e);
+    return r.width > 2 && r.height > 2 && st.visibility !== 'hidden' && st.display !== 'none'; };
+  const containers = [...document.querySelectorAll("[role=listbox],[role=menu],[role=tree],ul[role],[data-radix-popper-content-wrapper]")].filter(vis);
+  const q = '[role=option],[role=menuitem],[role=menuitemradio],[role=menuitemcheckbox],[role=treeitem],li,a,button';
+  const seen = new Set(); const out = []; let n = 0;
+  for (const c of (containers.length ? containers : [document.body])) {
+    for (const e of c.querySelectorAll(q)) {
+      if (seen.has(e) || !vis(e) || out.length >= 60) continue;
+      seen.add(e);
+      const label = (e.innerText || e.getAttribute('aria-label') || e.title || '').trim().replace(/\\s+/g, ' ').slice(0, 70);
+      if (!label) continue;
+      e.setAttribute('data-atun-ref', String(++n));
+      out.push([n, label, e.getAttribute('aria-selected') === 'true']);
+    }
   }
   return out;
 }"""
@@ -338,14 +385,49 @@ class BrowserSession:
                 self._settle(self._page)
         self._do(go)
 
+    def _open(self, p, loc) -> None:
+        """Click a dropdown/combobox trigger open, unless it already is."""
+        if loc.get_attribute("aria-expanded") == "true":
+            return
+        if self._glide_to(p, loc):
+            p.mouse.click(self._mx, self._my)
+        else:
+            loc.click()
+        p.wait_for_timeout(200)                                     # the list's items render a moment after the click
+
     def select(self, selector: str, option: str) -> None:
+        """Pick `option` (by visible label) from a dropdown: a native <select> directly, else open it like a click would and choose the
+        matching option from the floating list most sites render instead (ARIA combobox/listbox, menus)."""
         def go(p):
             loc = p.locator(selector).first
-            try:
-                loc.select_option(label=option)
-            except Exception:
-                loc.select_option(value=option)
+            if loc.evaluate("e => e.tagName.toLowerCase()") == "select":
+                try:
+                    loc.select_option(label=option)
+                except Exception:
+                    loc.select_option(value=option)
+                return
+            self._open(p, loc)
+            opts = p.evaluate(OPTIONS_JS)
+            match = next((n for n, label, _ in opts if option.strip().lower() in label.lower()), None)
+            if match is None:
+                raise ValueError(f"no option matching {option!r} in the opened list ({len(opts)} options; use action=options to see them)")
+            opt_loc = p.locator(f'[data-atun-ref="{match}"]').first
+            if self._glide_to(p, opt_loc):
+                p.mouse.click(self._mx, self._my)
+            else:
+                opt_loc.click()
         self._do(go)
+
+    def open_list(self, selector: str) -> List[list]:
+        """Open a dropdown/combobox and return its now-visible options with ref numbers (biggest list first), without picking one.
+        A native <select> has no list to open: call `select` directly."""
+        def go(p):
+            loc = p.locator(selector).first
+            if loc.evaluate("e => e.tagName.toLowerCase()") == "select":
+                raise ValueError("this is a native <select>; call select(option=...) directly, there is no list to open first")
+            self._open(p, loc)
+            return p.evaluate(OPTIONS_JS)
+        return self._do(go)
 
     def wait(self, selector: str = "", ms: int = 1000) -> bool:
         def go(p):
@@ -440,8 +522,12 @@ class BrowserSession:
             fc.value.set_files(path)
         self._do(go)
 
-    def images(self) -> List[list]:
-        return self._do(lambda p: p.evaluate(IMAGES_JS))
+    def images(self, offset: int = 0) -> List[list]:
+        return self._do(lambda p: p.evaluate(IMAGES_JS, max(0, offset)))
+
+    def image_at(self, x: int, y: int) -> Optional[list]:
+        """The image under (x, y), if any, given ref=1 for an immediate download; None when there is no image there."""
+        return self._do(lambda p: p.evaluate(IMAGE_AT_JS, [x, y]))
 
     def elements(self) -> List[list]:
         return self._do(lambda p: p.evaluate(ELEMENTS_JS))
