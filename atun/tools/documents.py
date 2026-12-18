@@ -57,7 +57,16 @@ def read_document(f: Path, limit: int = 12000) -> str:
             return r.stdout
     if ext == ".docx":                              # no pandoc (or it failed): a .docx is a zip, never readable as plain text
         from docx import Document
-        return "\n".join(p.text for p in Document(str(f)).paragraphs)
+
+        def cell_lines(cell) -> List[str]:                        # cards/callouts/stats are one-cell tables: .paragraphs alone misses them
+            lines = [p.text for p in cell.paragraphs if p.text]
+            for t in cell.tables:
+                lines += [ln for row in t.rows for c in row.cells for ln in cell_lines(c)]
+            return lines
+        doc = Document(str(f))
+        out = [p.text for p in doc.paragraphs if p.text]
+        out += [ln for t in doc.tables for row in t.rows for c in row.cells for ln in cell_lines(c)]
+        return "\n".join(out)
     return f.read_text(errors="replace")
 
 
