@@ -23,7 +23,7 @@ def test_hello(name):
     if name not in available():
         pytest.skip(f"{name} toolchain not installed")
     r = run_code(HELLO[name], name)
-    assert r["ok"], r
+    assert r["ok"], f"phase={r['phase']} exit_code={r['exit_code']} stderr={r['stderr']!r} stdout={r['stdout']!r}"
     assert r["stdout"].strip() == "hi"
 
 
