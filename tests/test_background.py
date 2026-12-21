@@ -22,6 +22,7 @@ class Brain:
         self.child_marker, self.child_replies = child_marker, list(child_replies)
         self.main_calls, self.side_calls, self.child_calls = [], [], []
         self.lock = threading.Lock()
+        self.entered = threading.Event()    # set the instant the first main-conversation call truly starts (see `drive`'s "sigint" handling)
 
     def bind_tools(self, tools):
         return self
@@ -41,6 +42,7 @@ class Brain:
             return self.child_replies.pop(0) if self.child_replies else AIMessage(content="child done")
         with self.lock:
             self.main_calls.append(messages)
+        self.entered.set()
         time.sleep(self.pause)
         return self.replies.pop(0) if self.replies else AIMessage(content="(no more replies)")
 
@@ -58,8 +60,12 @@ def drive(monkeypatch, capsys):
             except StopIteration:
                 raise EOFError from None
             if isinstance(e, tuple):
-                if e[0] == "sigint":                                       # "Ctrl+C" arrives a moment after this line was typed
-                    threading.Timer(e[1], os.kill, (os.getpid(), signal.SIGINT)).start()
+                if e[0] == "sigint":                                       # "Ctrl+C" arrives a moment after the model call is genuinely under way
+                    def fire(delay=e[1]):
+                        llm.entered.wait(10)      # don't race the worker thread's startup (context building, tool loading): wait for proof it began
+                        time.sleep(delay)
+                        os.kill(os.getpid(), signal.SIGINT)
+                    threading.Thread(target=fire, daemon=True).start()
                     e = e[2]
                 else:                                                      # ("sleep", seconds, text): the user thinks for a while first
                     time.sleep(e[1])
@@ -105,7 +111,7 @@ def test_a_plain_instruction_while_detached_is_steered_without_needing_tell(driv
     question, when it isn't phrased as one: it must reach the running turn exactly like /tell does, not be silently
     answered as a side question and discarded. Regression test for a bug where any plain text typed in this state
     (anything not starting with "/") fell straight to side_answer() and never reached the agent at all."""
-    brain = Brain([call("todo_write", tasks="- [x] a"), say("Done, with pytest -x.")], pause=1.0)
+    brain = Brain([call("todo_write", tasks="- [x] a"), say("Done, with pytest -x.")], pause=2.5)
     out = drive(proj, [("sigint", 0.4, "run the checks"), "use pytest -x for the next run", "", "/exit"], brain)
     assert "sent: it sees this before its next step" in out and "Done, with pytest -x." in out
     assert len(brain.main_calls) == 2 and "[The user says while you work] use pytest -x for the next run" in texts(brain.main_calls)[1]
@@ -113,7 +119,7 @@ def test_a_plain_instruction_while_detached_is_steered_without_needing_tell(driv
 
 
 def test_tell_steers_the_running_turn(drive, proj):
-    brain = Brain([call("todo_write", tasks="- [x] a"), say("Done, with pytest -x.")], pause=1.0)
+    brain = Brain([call("todo_write", tasks="- [x] a"), say("Done, with pytest -x.")], pause=2.5)
     out = drive(proj, [("sigint", 0.4, "run the checks"), "/tell use pytest -x", "", "/exit"], brain)
     assert "sent: it sees this before its next step" in out and "Done, with pytest -x." in out
     assert len(brain.main_calls) == 2 and "[The user says while you work] use pytest -x" in texts(brain.main_calls)[1]
