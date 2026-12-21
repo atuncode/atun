@@ -184,10 +184,11 @@ def test_cd_reloads_policy_and_offers_trust(drive, proj, tmp_path):
     assert "Trust them for this project?" in out and "project root:" in out
 
 
-def test_warmup_runs_in_the_background_and_never_raises(tmp_path):
+def test_warmup_runs_in_the_background_and_never_raises(tmp_path, monkeypatch):
     from atun.core.agent import ProjectAgent
     from atun.runtime.session import Session
     from atun.ui.repl import start_warmup
+    monkeypatch.setenv("ATUN_WARM", "true")
     a = ProjectAgent(Session(root=tmp_path, mode="auto"), llm=ScriptedLLM([say("OK")]))
     said = []
     t = start_warmup(a, said.append)

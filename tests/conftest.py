@@ -19,3 +19,4 @@ def isolated_config(tmp_path, monkeypatch):
     from atun import gpu
     gpu.reset()
     monkeypatch.setenv("ATUN_REQUIRE_READ", "0")            # tests that edit directly; test_read_before_edit turns it on
+    monkeypatch.setenv("ATUN_WARM", "false")        # no background LLM warm-up thread outliving a test's captured stdout
