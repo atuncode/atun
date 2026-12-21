@@ -126,7 +126,8 @@ def build_and_run(lang, run_dir: Path, stdin: Optional[str] = None) -> ExecResul
     src = lang.src_name
     binpath = str(Path(run_dir) / f"main{EXE}")
     cache = Path.home() / ".cache" / "atun"
-    env = {"GOCACHE": str(cache / "go"), "CARGO_HOME": str(cache / "cargo"), **lang.env}
+    env = {"GOCACHE": str(cache / "go"), "CARGO_HOME": str(cache / "cargo"),
+           "RUSTUP_HOME": str(Path.home() / ".rustup"), **lang.env}
     if not lang.available:
         return ExecResult(127, "", f"{lang.tool} is not installed; cannot run {lang.name}", False, "setup")
     if lang.check:
