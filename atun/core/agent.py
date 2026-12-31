@@ -87,6 +87,14 @@ STOP_REASONS = {
 MAX_HISTORY_MESSAGES = 160          # hard cap on stored history; the guard trims what is *sent* to the model
 
 
+def written_by_commands(messages: List[BaseMessage], changes: List[tuple]) -> List[str]:
+    """Of the files git says changed, those a command of this turn names (`sed -i x.py`). git also sees what you or another program
+    changed meanwhile: checking those ran the whole test suite after a turn that had only started a web server."""
+    ran = " ".join(str(c.get("args", {}).get("command") or c.get("args", {}).get("code") or "")
+                   for m in messages for c in (getattr(m, "tool_calls", None) or []))
+    return [p for mark, p in changes if mark in "+~" and p.rsplit("/", 1)[-1] in ran]
+
+
 def merge_changes(before: List[tuple], after: List[tuple]) -> List[tuple]:
     """The (marker, path) lists of two rounds as one: a file created then edited is still new."""
     out = {path: mark for mark, path in before}
@@ -442,8 +450,8 @@ class ProjectAgent(FixLoopMixin, BuildMixin):
             if self._cancelled:                            # the user stopped it while it was being verified
                 self.last_stop = "interrupted"
                 return answered() + "\n\n(stopped by you during verification; the changes made so far are kept)"
-            changed = [p for _m, p in self.last_changes if _m in "+~"] or [p for p, _old in self.sess.edits[start:]]
             msgs = self.last.messages if self.last else []
+            changed = [str(p) for p, _old in self.sess.edits[start:]] or written_by_commands(msgs, self.last_changes)
             try:
                 rep = verifier.run(self.sess, msgs, changed, final, emit, edits_since=start)
             except Exception as e:                       # verification must never lose the answer

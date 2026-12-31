@@ -264,6 +264,8 @@ class AgentLoop:
     def _loop(self, res: LoopResult) -> LoopResult:
         detector = LoopDetector()
         recent_bad: List[bool] = []                          # was each of the latest tool results a failure? (the detector resets its own count when it nudges)
+        asked_halt = False
+        wrote_extended = False
         asked_summary, nudges, total_nudges, calls_at_nudge, cutoffs, asked_budget_summary, asked_step_summary = False, 0, 0, 0, 0, False, False
         answer_prefix = ""                                   # the part of a long answer written before a cut-off: the continuation is appended to it
         kept = ""                                           # the last real answer text: a later empty or one-word reply must not replace it
@@ -278,6 +280,12 @@ class AgentLoop:
                     self.max_steps += self.EXTEND_BY
                     self.emit(f"(step limit reached with {len(open_items)} todo item(s) still open and no failures piling up: {self.EXTEND_BY} more steps, "
                               f"{self.extensions_left} extension(s) left)")
+                elif (not asked_step_summary and not wrote_extended and self.extensions_left > 0 and sum(recent_bad) < 3
+                        and any(c["name"] in LoopDetector.EDITS for m in res.messages for c in (getattr(m, "tool_calls", None) or []))):
+                    wrote_extended = True                      # half-written code is the worst place to stop: one more round, list or no list
+                    self.extensions_left -= 1
+                    self.max_steps += self.EXTEND_BY
+                    self.emit(f"(step limit reached while still working on code it changed: {self.EXTEND_BY} more steps)")
                 elif not asked_step_summary:                   # one last chance to report what it found, instead of a dead end with nothing
                     asked_step_summary = True
                     self.emit(f"(step limit of {self.max_steps} reached: asking for a summary before stopping)")
@@ -428,7 +436,8 @@ class AgentLoop:
                 self.emit(f"  ← {first[0][:100] if first else '(empty)'}")
                 res.messages.append(ToolMessage(content=out, tool_call_id=c["id"], name=c["name"]))
                 res.tool_calls += 1
-                verdict = detector.observe(c["name"], c["args"], out) or verdict
+                seen_now = detector.observe(c["name"], c["args"], out)
+                verdict = "halt" if "halt" in (seen_now, verdict) else seen_now or verdict
                 recent_bad = (recent_bad + [out.lstrip().startswith(("error", "DENIED", "USER DECLINED", "REFUSED"))])[-6:]
                 self._check_cancel()                         # stop here, AFTER this tool's result is recorded: finished work is never thrown away
             self._rebind()                                   # tools loaded by tool_search become callable from the next model call
@@ -449,6 +458,16 @@ class AgentLoop:
                 res.stop = "tool_budget"
                 res.final = (visible.rstrip() + "\n\n" if visible else "") + (
                     f"(stopped: the tool-call budget ({self.max_tool_calls}) was reached even after asking for a summary. /continue tries again.)")
+                return res
+            if verdict == "halt":                            # the same answers 7 times over: ask for the answer once, then end the turn
+                if not asked_halt:
+                    asked_halt = True
+                    self.emit("(it keeps running the same steps: asking for its answer before stopping)")
+                    res.messages.append(HumanMessage(content="[system notice] You are going in circles. Do NOT call any more tools. Write your answer now: "
+                                                              "what you found, what is unverified, and what you would do next."))
+                    continue
+                res.stop = "loop_detected"
+                res.final = "(stopped: the model kept running the same steps and getting the same results. /continue <what to do differently> resumes it.)"
                 return res
             if verdict == "stop":
                 # a relapse into the exact step it was already nudged about once: note the lesson and make it try something genuinely different,

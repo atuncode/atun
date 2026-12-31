@@ -106,7 +106,7 @@ class Worker:
     def invoke(self, messages, **kw):
         self.calls += 1
         if self.calls <= self.n:
-            return AIMessage(content="", tool_calls=[{"name": "list_dir", "args": {"path": "."}, "id": f"c{self.calls}", "type": "tool_call"}])
+            return AIMessage(content="", tool_calls=[{"name": "search", "args": {"pattern": f"step{self.calls}"}, "id": f"c{self.calls}", "type": "tool_call"}])
         return AIMessage(content="All steps finished.")
 
 
@@ -182,3 +182,23 @@ def test_in_auto_mode_the_regenerable_removal_runs_but_state_and_sources_still_a
 def test_an_approval_of_rm_is_still_never_remembered_even_for_a_tool_cache(tmp_path):
     from atun.security.permissions import repeat_blocked
     assert repeat_blocked("rm -rf .terraform") is True and repeat_blocked("rm -rf build") is True
+
+
+def test_a_turn_still_working_on_code_it_wrote_gets_one_more_round_without_a_todo_list(tmp_path):
+    class Writer(Worker):
+        def invoke(self, messages, **kw):
+            self.calls += 1
+            if self.calls > self.n:
+                return AIMessage(content="All steps finished.")
+            name, args = ("write_file", {"path": "a.py", "content": "x = 1"}) if self.calls == 1 else ("search", {"pattern": f"s{self.calls}"})
+            return AIMessage(content="", tool_calls=[{"name": name, "args": args, "id": f"c{self.calls}", "type": "tool_call"}])
+
+    def go(n):
+        events = []
+        loop = AgentLoop(Writer(n), make_tools(Session(root=tmp_path, mode="auto")), "sys", budget_tokens=16000, max_steps=5, emit=events.append)
+        return loop.run([HumanMessage(content="fix it")]), events
+
+    res, _ = go(12)
+    assert res.stop == "done" and res.final == "All steps finished."
+    res, events = go(500)
+    assert res.stop == "max_steps" and res.steps <= 5 + 20 + 1 and sum("more steps" in e for e in events) == 1

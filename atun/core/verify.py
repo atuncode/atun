@@ -89,6 +89,20 @@ def _already_allowed(sess, cmd: str) -> bool:
     return classify(cmd)[0] == ALLOW or approved_by(cmd, sess.approved)
 
 
+def _test_outcome(cmd: str, output: str) -> Optional[bool]:
+    """Did this test run pass? None when it cannot be told: after `| tail` or `;` the exit code belongs to the LAST command, not to the tests."""
+    code = exit_code(output)
+    if code is None:
+        return None
+    if code != 0:
+        return False
+    if not re.search(r"(?<!\|)\|(?!\|)|;", re.sub(r"'[^']*'|\"[^\"]*\"", "", cmd)):
+        return True
+    if re.search(r"\b[1-9]\d* (failed|errors?)\b|^(FAILED|ERROR) |^[.sxX]*F[.FsxXE]*(\s|$)", output, re.M):
+        return False
+    return True if re.search(r"\b\d+ passed\b|^test result: ok|^OK\b", output, re.M) else None
+
+
 def _tests_passed_after_last_edit(messages: List[BaseMessage], test_cmd: str) -> Optional[bool]:
     """True/False when the turn itself ran the tests after its last edit, None when it did not (so the controller must)."""
     last_edit = last_test = -1
@@ -106,9 +120,9 @@ def _tests_passed_after_last_edit(messages: List[BaseMessage], test_cmd: str) ->
         cmd = str((call.get("args") or {}).get("command", ""))
         is_test = name == "run_tests" or (name == "run_shell" and test_cmd and test_cmd.split()[0] in cmd and ("test" in cmd or "pytest" in cmd))
         if is_test:
-            code = exit_code(str(m.content))
-            if code is not None:
-                last_test, verdict = i, code == 0
+            passed = _test_outcome(cmd, str(m.content))
+            if passed is not None:
+                last_test, verdict = i, passed
     return verdict if last_test > last_edit else None
 
 
@@ -162,7 +176,10 @@ def run(sess, messages: List[BaseMessage], changed: List[str], answer: str, emit
         else:
             rep.lines.append(f"✓ syntax OK in {n} changed file{'s' if n != 1 else ''}" + (f"; {len(soft)} lint note(s)" if soft else ""))
             rep.lines += [f"    {p}" for p in soft[:3]]
-    base = (project_dir(root / code_files[0]) if code_files else None) or root        # the project the edited files belong to (not where atun was started)
+    base = root
+    if code_files:                                                                    # the project the edited files belong to (not where atun was started)
+        first = (root / code_files[0]).resolve()
+        base = project_dir(first) or (root if first.is_relative_to(root.resolve()) else first.parent)    # outside this project: never its tests
     bare_cmd = detect_test_command(base)
     test_cmd = with_cd(sess, base, bare_cmd)
     needs_tests = any(not _outside_the_tested_code(f) for f in code_files)
@@ -181,6 +198,7 @@ def run(sess, messages: List[BaseMessage], changed: List[str], answer: str, emit
         elif sess.mode != "auto" and not _already_allowed(sess, test_cmd):
             rep.lines.append(f"! tests not run (they ask for approval in {sess.mode} mode); run /test or `{test_cmd}`")
         else:
+            emit(f"(running the tests: `{bare_cmd}` -- this can take minutes; Ctrl+C skips them)")
             out = gated_run(sess, test_cmd)
             code = exit_code(out)
             rep.tests_ran = code is not None

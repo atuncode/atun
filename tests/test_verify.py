@@ -136,3 +136,51 @@ def test_a_fix_round_keeps_the_first_report_and_every_changed_file(tmp_path):
     out = a.ask("add f and g", verify=True)
     assert "I added f in feature.py" in out and "Fixed the syntax of bad.py." in out
     assert {("+", "bad.py"), ("+", "feature.py")} <= set(a.last_changes)
+
+
+def test_a_piped_test_run_that_failed_does_not_count_as_passed():
+    from atun.core.verify import _test_outcome
+    assert _test_outcome("pytest -q | tail -5", "[exit 0]\nF                    [100%]") is False
+    assert _test_outcome("pytest -q 2>&1 | tail -5", "[exit 0]\n1 failed, 10 passed in 1s") is False
+    assert _test_outcome("pytest -q | tail -1", "[exit 0]\n11 passed in 1s") is True
+    assert _test_outcome("pytest -q | head -1", "[exit 0]\ncollecting") is None
+    assert _test_outcome("pytest -q -k 'a or b'", "[exit 0]\n") is True
+
+
+def test_files_outside_the_project_are_not_checked_with_this_projects_tests(tmp_path):
+    from atun.core import verify
+    from atun.runtime.session import Session
+    proj, other = tmp_path / "proj", tmp_path / "other"
+    (proj / "tests").mkdir(parents=True)
+    other.mkdir()
+    (proj / "pyproject.toml").write_text("")
+    (proj / "tests" / "test_x.py").write_text("def test_x():\n    assert False\n")
+    (other / "app.py").write_text("x = 1\n")
+    rep = verify.run(Session(root=proj, mode="auto"), [], [str(other / "app.py")], "done")
+    assert not rep.failed and not rep.tests_ran
+
+
+def test_a_file_changed_by_someone_else_during_the_turn_is_not_what_gets_verified(tmp_path, monkeypatch):
+    from atun.core import verify
+    from atun.core.agent import ProjectAgent
+    from atun.runtime import guard
+    from atun.runtime.session import Session
+    from tests.test_claude_cache import ScriptedLLM, call, say
+    seen = []
+    monkeypatch.setattr(verify, "run", lambda sess, msgs, changed, *a, **k: seen.append(changed))
+    monkeypatch.setattr(guard, "is_repo", lambda root: True)
+    monkeypatch.setattr(guard, "state", lambda root: {})
+    monkeypatch.setattr(guard, "diff_states", lambda before, after: [("~", "someone_elses.py")])
+    agent = ProjectAgent(Session(root=tmp_path, mode="auto"), ScriptedLLM([call("write_file", path="mine.py", content="x = 1\n"), say("done")]))
+    agent.ask("write mine.py")
+    assert seen and [p.rsplit("/", 1)[-1] for p in seen[0]] == ["mine.py"]
+
+
+def test_only_files_a_command_names_count_as_written_by_it():
+    from langchain_core.messages import AIMessage
+
+    from atun.core.agent import written_by_commands
+    ran = AIMessage(content="", tool_calls=[{"name": "run_shell", "args": {"command": "sed -i s/a/b/ pkg/mine.py"}, "id": "1"}])
+    assert written_by_commands([ran], [("~", "pkg/mine.py"), ("~", "tests/test_other.py")]) == ["pkg/mine.py"]
+    server = AIMessage(content="", tool_calls=[{"name": "run_shell", "args": {"command": "python3 -m http.server 8766"}, "id": "2"}])
+    assert written_by_commands([server], [("~", "tests/test_other.py")]) == []

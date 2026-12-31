@@ -3,6 +3,7 @@
 Two layers are tested separately: the sandbox itself (a PersistentShell inside bwrap, no path checks in front of it) and
 the combination with the session's path gate."""
 import subprocess
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -85,8 +86,10 @@ def test_exports_and_cd_persist_inside_the_sandbox(box):
     assert "jailed in sub" in sh.run('echo "$WHO in $(basename "$PWD")"').output
 
 
-def test_a_granted_directory_is_mounted_read_only_or_read_write_as_granted(world, box):
-    other = world.tmp / "shared"
+def test_a_granted_directory_is_mounted_read_only_or_read_write_as_granted(world, box, request):
+    made = tempfile.TemporaryDirectory(dir="/tmp")           # under /tmp whatever TMPDIR says (atun's own shell points it into $HOME)
+    request.addfinalizer(made.cleanup)
+    other = Path(made.name) / "shared"
     other.mkdir()
     (other / "data.txt").write_text("shared data")
     assert "shared data" not in box().run(f"cat {other}/data.txt").output                     # not granted: not there

@@ -53,3 +53,30 @@ def test_a_proposal_that_waits_for_the_user_is_not_told_to_do_it(ending):
     llm = ScriptedLLM([call("nothing"), say("Here is the proposal, in three options. " * 4 + ending)])
     res = AgentLoop(llm, [], "rules", budget_tokens=10000).run([HumanMessage(content="just propose")])
     assert res.stop == "done" and len(llm.seen) == 2
+
+
+def _cycle(n):
+    """A model that alternates two successful steps for ever (seen with DeepSeek: 19 times each)."""
+    return [call("list_dir", path="a" if i % 2 else "b") for i in range(n)]
+
+
+def test_alternating_between_the_same_two_steps_is_nudged_and_then_ended():
+    llm = ScriptedLLM(_cycle(60))
+    res = AgentLoop(llm, [], "rules", budget_tokens=100000).run([HumanMessage(content="look around")])
+    said = " ".join(str(m.content) for m in res.messages if m.type == "human")
+    assert res.stop == "loop_detected" and res.tool_calls <= 16
+    assert "already ran this exact step" in said and "going in circles" in said
+
+
+def test_running_the_same_check_after_each_edit_is_not_a_loop():
+    steps = [c for i in range(10) for c in (call("write_file", path="x", content=str(i)), call("list_dir", path="a"))]
+    res = AgentLoop(ScriptedLLM(steps + [say("done")]), [], "rules", budget_tokens=100000).run([HumanMessage(content="go")])
+    assert res.stop == "done" and res.tool_calls == 20
+
+
+def test_a_temp_name_that_changes_each_run_does_not_hide_a_loop():
+    from atun.core.loops import LoopDetector
+    d, got = LoopDetector(), []
+    for i in range(20):
+        got.append(d.observe("run_shell", {"command": "a" if i % 2 else "b"}, f"[exit 0]\nerr /x/tmp{i:08d}ab/data: missing"))
+    assert "nudge" in got and "halt" in got and got.index("halt") <= 13

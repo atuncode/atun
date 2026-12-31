@@ -3,6 +3,7 @@
 observe() is called after every tool call. It answers None, "nudge" (tell the model it is stuck, once) or "stop"."""
 import hashlib
 import json
+import re
 from typing import Optional
 
 
@@ -18,9 +19,14 @@ class LoopDetector:
         self.errors = 0
         self.nudged = False
         self.fail_counts: dict = {}
+        self.seen: dict = {}                              # (call, result) -> how often, since the last file change
         self.message = self.NUDGE
 
     POLLING = frozenset({"bg_logs", "bg_status", "http_check", "todo_read"})      # asking again for the same thing is how you wait for a server
+
+    EDITS = frozenset({"write_file", "edit_file", "replace_lines", "multi_edit", "apply_patch", "format_code"})   # after one, a re-run is a check, not a loop
+
+    VOLATILE = re.compile(r"\btmp[\w-]{6,}|0x[0-9a-fA-F]+|\b\d+(?:\.\d+)?(?:ms|s)\b|\b\d\d:\d\d:\d\d(?:\.\d+)?")
 
     def observe(self, name: str, args: dict, result: str) -> Optional[str]:
         stuck = self._same_failure(name, args, result)
@@ -28,6 +34,20 @@ class LoopDetector:
         self.repeats = self.repeats + 1 if sig == self.last and name not in self.POLLING else 1
         self.last = sig
         self.errors = self.errors + 1 if result.lstrip().startswith(("error", "DENIED", "USER DECLINED", "REFUSED")) else 0
+        again = 0                                         # the same call with the same answer, however many other steps lie between (A B A B ...)
+        if name in self.EDITS:
+            self.seen.clear()
+        elif name not in self.POLLING:
+            key = (sig, self.VOLATILE.sub("*", result))   # a new temp folder name or timing does not make it a new answer
+            again = self.seen[key] = self.seen.get(key, 0) + 1
+            times = self.seen[sig] = self.seen.get(sig, 0) + 1
+            if times >= 10:
+                return "halt"                             # the very same call ten times with no file change, whatever it printed
+        if again >= 7:
+            return "halt"                                 # nudging did not work: end it
+        if self.repeats == 1 and again in (3, 5):         # back-to-back repeats are handled below
+            self.nudged, self.message = True, self.AGAIN_NUDGE
+            return "nudge" if again == 3 else "stop"
         if stuck == "stop":
             return "stop"
         if stuck == "nudge" and not self.nudged:
@@ -69,6 +89,8 @@ class LoopDetector:
                   "files to make it pass: report what fails and why.")
     DENIED_NUDGE = ("[system notice] That command is refused and will be refused EVERY time: stop trying it or variants of it. Do the part you can do without it, "
                     "and if it is really needed tell the user the exact command to run themselves, then carry on after they confirm.")
+    AGAIN_NUDGE = ("[system notice] You already ran this exact step, more than once, and got the same result. You HAVE that information: do not run it or the "
+                   "others you have been cycling through again. Use what you found: do the next new step, or write your answer now.")
     NUDGE = ("[system notice] You repeated the same step or kept hitting errors without progress. Stop and think: "
              "re-read the relevant code with read_file, then try a DIFFERENT approach (for example replace_lines with "
              "exact line numbers), or use ask_user if you are blocked.")
