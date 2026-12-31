@@ -13,7 +13,9 @@ pytestmark = pytest.mark.skipif(not shutil.which("tmux"), reason="needs tmux")
 ROOT = Path(__file__).resolve().parent.parent
 
 CHILD = r"""
-import sys, time
+import faulthandler, sys, time
+stacks = open({stacks!r}, "w")
+faulthandler.dump_traceback_later(30, file=stacks)      # a turn that hangs (seen only in CI) leaves every thread's stack
 sys.path.insert(0, {root!r})
 from pathlib import Path
 from tests.fakes import ScriptedLLM, call, say
@@ -38,7 +40,8 @@ RACE = pytest.mark.xfail(reason="redraw between the terminal's reflow and SIGWIN
 def test_every_step_is_still_there_after_a_resize(tmp_path, size):
     (tmp_path / "proj").mkdir()
     script = tmp_path / "child.py"
-    script.write_text(CHILD.format(root=str(ROOT), proj=str(tmp_path / "proj")))
+    stacks = tmp_path / "stacks.txt"
+    script.write_text(CHILD.format(root=str(ROOT), proj=str(tmp_path / "proj"), stacks=str(stacks)))
     env = {"ATUN_UI": "dock", "ATUN_PROVIDER": "ollama", "ATUN_CONFIG_DIR": str(tmp_path / "cfg"), "ATUN_STATE_DIR": str(tmp_path / "state"),
            "ATUN_HOME": str(tmp_path / "home"), "ATUN_MANAGED_DIR": str(tmp_path / "managed"), "ATUN_FUN": "false", "TERM": "xterm-256color"}
     socket = f"atun-test-{os.getpid()}-{size[0]}x{size[1]}"
@@ -49,11 +52,15 @@ def test_every_step_is_still_there_after_a_resize(tmp_path, size):
     def screen():
         return tmux("capture-pane", "-p", "-J", "-S", "-2000")
 
+    def diagnostics():
+        audit = "".join(f.read_text()[-3000:] for f in sorted(tmp_path.rglob("audit-*.jsonl")))
+        return f"\n--- child stacks ---\n{stacks.read_text() if stacks.exists() else '(none)'}\n--- audit log ---\n{audit or '(none)'}"
+
     def wait_for(text, timeout=40):
         end = time.time() + timeout
         while time.time() < end and text not in screen():
             time.sleep(0.2)
-        assert text in screen(), screen()
+        assert text in screen(), screen() + diagnostics()
     command = "env -u COLUMNS -u LINES " + " ".join(f"{k}={v}" for k, v in env.items()) + f" {sys.executable} {script}; sleep 60"
     try:
         tmux("new-session", "-d", "-x", "100", "-y", "30", command)
