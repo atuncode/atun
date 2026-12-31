@@ -1,0 +1,125 @@
+{
+ "title": "The permission gate \u2014 how a command is decided",
+ "groups": [
+  {
+   "id": "in",
+   "label": "Input",
+   "style": "generic"
+  },
+  {
+   "id": "checks",
+   "label": "Checks (first match wins)",
+   "style": "generic"
+  },
+  {
+   "id": "out",
+   "label": "Outcome",
+   "style": "generic"
+  }
+ ],
+ "nodes": [
+  {
+   "id": "cmd",
+   "label": "Command",
+   "sublabel": "shell \u00b7 tests \u00b7 run_code",
+   "icon": "terminal",
+   "group": "in",
+   "col": 0
+  },
+  {
+   "id": "deny",
+   "label": "Deny-list & deny rules",
+   "sublabel": "never runs",
+   "icon": "alert",
+   "group": "checks",
+   "col": 1
+  },
+  {
+   "id": "jail",
+   "label": "Jail & ask rules",
+   "sublabel": "outside the project asks",
+   "icon": "lock",
+   "group": "checks",
+   "col": 2
+  },
+  {
+   "id": "allow",
+   "label": "Read-only & allow rules",
+   "sublabel": "safe commands run",
+   "icon": "check",
+   "group": "checks",
+   "col": 3
+  },
+  {
+   "id": "auto",
+   "label": "Auto mode & remembered",
+   "sublabel": "--auto, always-approve",
+   "icon": "zap",
+   "group": "checks",
+   "col": 4
+  },
+  {
+   "id": "prompt",
+   "label": "User prompt",
+   "sublabel": "or refuse in plan mode",
+   "icon": "user",
+   "group": "out",
+   "col": 5
+  },
+  {
+   "id": "run",
+   "label": "Run",
+   "sublabel": "logged",
+   "icon": "check",
+   "group": "out",
+   "col": 6
+  },
+  {
+   "id": "block",
+   "label": "Denied",
+   "sublabel": "logged with reason",
+   "icon": "alert",
+   "group": "out",
+   "col": 6
+  }
+ ],
+ "edges": [
+  {
+   "from": "cmd",
+   "to": "deny",
+   "step": 1
+  },
+  {
+   "from": "deny",
+   "to": "jail",
+   "step": 2
+  },
+  {
+   "from": "jail",
+   "to": "allow",
+   "step": 3
+  },
+  {
+   "from": "allow",
+   "to": "auto",
+   "step": 4
+  },
+  {
+   "from": "auto",
+   "to": "prompt",
+   "step": 5
+  },
+  {
+   "from": "prompt",
+   "to": "run",
+   "label": "yes",
+   "step": 6
+  },
+  {
+   "from": "prompt",
+   "to": "block",
+   "label": "no",
+   "step": 6
+  }
+ ]
+}

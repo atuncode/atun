@@ -19,7 +19,7 @@ from atun.core.fixloop import FixLoopMixin
 from atun.core.loop import AgentLoop, LoopResult
 from atun.core.prompts import CONTEXT_HEADER, PLAN_MODE, SUBCALL_SYSTEM, SYSTEM
 from atun.core.sessions import restore_session, save_session
-from atun.llm.factory import get_llm, is_cloud_api, model_window, per_call_limit, reply_cap
+from atun.llm.factory import cheap_prefix, get_llm, is_cloud_api, model_window, per_call_limit, reply_cap, wire_format
 from atun.runtime import mcphub
 from atun.runtime.session import Session
 from atun.security.hooks import run_hooks
@@ -45,7 +45,7 @@ def extract_json(text: str):
 def provider_error_hint(error: str, provider: str, model: str) -> str:
     """What to do about the usual cloud-API failures, in words a person can act on ('' when the error is not one of them)."""
     e = error.lower()
-    name = {"anthropic": "Claude", "openai": "ChatGPT", "gemini": "Gemini"}.get(provider, "")
+    name = {"anthropic": "Claude", "openai": "ChatGPT", "gemini": "Gemini", "deepseek": "DeepSeek"}.get(provider, "")
     if not name:
         return ""
     if "subscription_sharing_usage_limit_exceeded" in e:
@@ -56,12 +56,15 @@ def provider_error_hint(error: str, provider: str, model: str) -> str:
         return "OpenAI's ChatGPT-plan path rejected something atun sent (see the message above). Use an OpenAI API key for now and report it."
     if "sign in again" in e or "not signed in to chatgpt" in e or "run `atun login chatgpt`" in e:
         return "Your ChatGPT sign-in is gone or expired: run `atun login chatgpt` (or /login chatgpt)."
-    fix = {"anthropic": "`atun setup-provider claude`", "openai": "`atun setup-provider openai`", "gemini": "`atun setup-provider gemini`"}[provider]
+    fix = {"anthropic": "`atun setup-provider claude`", "openai": "`atun setup-provider openai`", "gemini": "`atun setup-provider gemini`",
+           "deepseek": "`atun setup-provider deepseek`"}[provider]
+    if "content exists risk" in e:
+        return f"{name}'s content filter blocked this request. Reword it, or /model to another provider for this task."
     if any(w in e for w in ("authentication", "invalid x-api-key", "incorrect api key", "invalid api key", "401", "api key not valid")):
         return f"The {name} key was not accepted (wrong, revoked or expired). Run {fix} to store a new one, or /model local to continue on your machine."
     if any(w in e for w in ("model_not_found", "not_found", "does not exist", "404", "no such model")):
         return f"{name} does not know the model {model!r} (or your account cannot use it). Pick another with /model, or set ATUN_MODEL."
-    if any(w in e for w in ("rate_limit", "rate limit", "429", "overloaded", "529", "insufficient_quota", "credit balance", "quota")):
+    if any(w in e for w in ("rate_limit", "rate limit", "429", "overloaded", "529", "insufficient_quota", "insufficient balance", "402", "credit balance", "quota")):
         return f"{name} refused the request for now (rate limit, overload or no credit left). Wait a minute and /continue, check your plan's balance, or /model local."
     return ""
 
@@ -82,6 +85,15 @@ STOP_REASONS = {
     "verification_failed": "the controller's checks still fail after the fixes that were tried",
 }
 MAX_HISTORY_MESSAGES = 160          # hard cap on stored history; the guard trims what is *sent* to the model
+
+
+def merge_changes(before: List[tuple], after: List[tuple]) -> List[tuple]:
+    """The (marker, path) lists of two rounds as one: a file created then edited is still new."""
+    out = {path: mark for mark, path in before}
+    for mark, path in after:
+        if not (out.get(path) == "+" and mark == "~"):
+            out[path] = mark
+    return [(mark, path) for path, mark in out.items()]
 
 
 @dataclass
@@ -274,6 +286,7 @@ class ProjectAgent(FixLoopMixin, BuildMixin):
             parts.append("Open items: " + "; ".join(f"{t.get('text', '')[:80]} [{t.get('status')}]" for t in open_todos[:8]))
         if guidance.strip():
             parts.append("The user adds: " + guidance.strip())
+        parts.append("When you finish, report on the WHOLE task, including what was done before it stopped: done, files changed, verified, left.")
         return "\n".join(parts)
 
     def _spawn(self, task: str) -> str:
@@ -415,6 +428,11 @@ class ProjectAgent(FixLoopMixin, BuildMixin):
         self.last_verification = None
         start = len(self.sess.edits)
         final = self._turn(text, on_event, on_progress)
+        report, changes = final, list(self.last_changes)     # the report and the files of the whole request: a fix round must not replace them
+        fixes = ""
+
+        def answered() -> str:
+            return f"{report}\n\n**After the automatic checks** (this corrects the report above where they differ):\n\n{fixes}" if fixes else report
         if not verify or self.last_stop in ("interrupted", "hangup", "crashed"):
             return final                                  # nothing to check after a turn that was cut short
         emit = on_event or (lambda m: None)
@@ -423,17 +441,17 @@ class ProjectAgent(FixLoopMixin, BuildMixin):
         for attempt in range(3):
             if self._cancelled:                            # the user stopped it while it was being verified
                 self.last_stop = "interrupted"
-                return final + "\n\n(stopped by you during verification; the changes made so far are kept)"
+                return answered() + "\n\n(stopped by you during verification; the changes made so far are kept)"
             changed = [p for _m, p in self.last_changes if _m in "+~"] or [p for p, _old in self.sess.edits[start:]]
             msgs = self.last.messages if self.last else []
             try:
                 rep = verifier.run(self.sess, msgs, changed, final, emit, edits_since=start)
             except Exception as e:                       # verification must never lose the answer
                 emit(f"(verification skipped: {type(e).__name__})")
-                return final
+                return answered()
             if self._cancelled:
                 self.last_stop = "interrupted"
-                return final + "\n\n(stopped by you during verification; the changes made so far are kept)"
+                return answered() + "\n\n(stopped by you during verification; the changes made so far are kept)"
             self.last_verification = rep
             if rep is None:
                 break
@@ -451,7 +469,10 @@ class ProjectAgent(FixLoopMixin, BuildMixin):
             emit("(verification found problems: asking the model to fix them once)" if not attempt else
                  "(verification: different problems now; asking the model to fix them once more)")
             final = self._turn(verifier.FEEDBACK.format(problems="\n".join("- " + p for p in problems[:10])), on_event, on_progress)
-        return final
+            fixes = f"{fixes}\n\n{final}".strip()
+            changes = merge_changes(changes, self.last_changes)
+            self.last_changes = changes
+        return answered()
 
     def _turn(self, text: str, on_event: Optional[Callable[[str], None]] = None,
               on_progress: Optional[Callable[[dict], None]] = None) -> str:
@@ -483,6 +504,9 @@ class ProjectAgent(FixLoopMixin, BuildMixin):
         if re.search(r"\b(semgrep|bandit|sast|secret[s]? scan|gitleaks|trufflehog|hardcoded (key|secret|password|token))\b", text, re.I):
             load_tool(self.sess, "sast_scan")
             load_tool(self.sess, "secret_scan")
+        if re.search(r"\b(CVE-\d{4}-\d+|GHSA-[\w-]+|cves?|vulnerabilit\w*|advisor(y|ies))\b", text, re.I):
+            load_tool(self.sess, "cve")
+            load_tool(self.sess, "dep_scan")
         self._build()
         llm = self._llm or get_llm("project")
         if hasattr(llm, "on_notice"):                     # API models: tell the user about pacing, failover and fallbacks
@@ -527,7 +551,7 @@ class ProjectAgent(FixLoopMixin, BuildMixin):
                          pending_work=lambda: [str(t.get("text", "")) for t in self.sess.todos if t.get("status") in ("pending", "doing")],
                          todo_view=lambda: todo_view(self.sess.todos), todo_all=text.startswith(RESUME_MARK), reply_cap=reply_cap(), window=model_window(),
                          todo_text=lambda: render_todos(self.sess.todos) if any(t.get("status") != "done" for t in self.sess.todos) else "",
-                         answer_contract=lambda: contract_for(request_kind))
+                         answer_contract=lambda: contract_for(request_kind), keep_prefix=cheap_prefix(), wire=wire_format())
         from atun.runtime import guard as wsguard
         tracked = wsguard.is_repo(self.sess.root)
         before = wsguard.state(self.sess.root) if tracked else {}

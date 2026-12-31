@@ -104,7 +104,7 @@ def test_the_agent_sends_findings_back_once_and_reports_the_final_state(tmp_path
     a = ProjectAgent(Session(root=tmp_path, mode="auto"), llm=llm)
     reports = []
     out = a.ask("create m.py", verify=True, on_event=lambda m: reports.append(m))
-    assert out == "Fixed the syntax." and (tmp_path / "m.py").read_text() == "def f():\n    return 1\n"
+    assert out.startswith("Written.") and out.endswith("Fixed the syntax.") and (tmp_path / "m.py").read_text() == "def f():\n    return 1\n"
     assert any("asking the model to fix them once" in m for m in reports) and any("The controller verified your changes" in str(x) for x in llm.seen)
     assert a.last_verification is not None and not a.last_verification.failed
 
@@ -124,3 +124,15 @@ def test_modes_are_honoured(tmp_path, mode):
     (tmp_path / "bad.py").write_text("def f(:\n")
     rep = verify.run(sess(tmp_path), [], ["bad.py"], "done", mode=mode)
     assert (rep is None) if mode == "off" else rep.failed
+
+
+def test_a_fix_round_keeps_the_first_report_and_every_changed_file(tmp_path):
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path)
+    write = lambda i, path, body: AIMessage(content="", tool_calls=[{"name": "write_file", "args": {"path": path, "content": body}, "id": i}])
+    llm = Script([write("1", "feature.py", "def f():\n    return 1\n"), write("2", "bad.py", "def g(:\n"),
+                  AIMessage(content="I added f in feature.py and g in bad.py."),
+                  write("3", "bad.py", "def g():\n    return 2\n"), AIMessage(content="Fixed the syntax of bad.py.")])
+    a = ProjectAgent(Session(root=tmp_path, mode="auto"), llm=llm)
+    out = a.ask("add f and g", verify=True)
+    assert "I added f in feature.py" in out and "Fixed the syntax of bad.py." in out
+    assert {("+", "bad.py"), ("+", "feature.py")} <= set(a.last_changes)

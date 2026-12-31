@@ -76,7 +76,7 @@ def test_the_key_cycles_the_mode_in_a_real_terminal_and_keeps_what_was_typed(tmp
         assert b"mode: auto-edit" in after and b"[auto-edit]> " in after, (label, after[-400:])
         later = after.split(b"[auto-edit]> ", 1)[1] + read_until(b"half a sent", 5.0)
         assert b"half a sent" in later                         # the typed text came back on the new prompt
-        os.write(fd, b"\x15/exit\r")                            # Ctrl-U clears the line, then exit
+        os.write(fd, b"\x01\x0b/exit\r")                        # clear the line (Ctrl+A, Ctrl+K), then exit
         read_until(b"\x00", 2.0)
     finally:
         try:

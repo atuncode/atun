@@ -30,7 +30,7 @@ def test_welcome_is_a_tuna_made_of_words_a_greeting_and_one_facts_line_without_t
         assert word in art
     assert len(TUNA) >= 11 and max(len(l) for l in TUNA) <= 50                 # long, but fits an 80-column terminal
     assert "atun · Good" in out and f"atun {__version__} · 30 tools" in out
-    assert "ollama · qwen3 · manual · ~/proj" in out and "/model" in out and "┌" not in out and "│" not in out
+    assert "model  qwen3  (ollama)" in out and "mode   manual · ~/proj" in out and "/model" in out and "┌" not in out and "│" not in out
 
 
 
@@ -116,3 +116,12 @@ def test_the_logo_is_the_same_tuna_as_an_svg():
     letters = [t.text for t in root.iter("{http://www.w3.org/2000/svg}text") if t.text and len(t.text) == 1]
     assert len(letters) > 150 and "@" in letters and set(letters) <= set(WORDS) | {"@"}      # the fish is made of the same letters
     assert ">atun<" in svg and "local-first coding agent" in svg
+
+
+def test_welcome_names_the_selected_model_and_the_main_keys_within_80_columns():
+    out = plain(welcome(Path.home() / "proj", "auto", "deepseek", "DeepSeek · deepseek-flash", seed=1))
+    assert "model  DeepSeek · deepseek-flash" in out
+    for key in ("Shift+Tab", "Ctrl+O", "Ctrl+U", "Alt+Enter", "Ctrl+C", "Ctrl+D"):
+        assert key in out
+    assert max(len(ln) for ln in out.splitlines() if "Ctrl+" in ln or "Shift+" in ln) <= 80
+    assert "Ctrl+U" not in plain(welcome(Path.home() / "proj", "auto", "ollama", "qwen3", seed=1))

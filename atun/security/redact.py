@@ -44,7 +44,7 @@ def scrub(text: str) -> str:
 
 
 # ---- atun's own credentials: a command or script the agent runs must not inherit them, and the model must never read them in an output
-SECRET_ENVS = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "ATUN_REMOTE_TOKEN")
+SECRET_ENVS = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "DEEPSEEK_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "ATUN_REMOTE_TOKEN")
 
 
 def child_env(base: dict = None) -> dict:

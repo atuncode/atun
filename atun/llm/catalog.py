@@ -72,9 +72,11 @@ def entries(url: Optional[str] = None, have_key: bool = True) -> List[Entry]:
     return out
 
 
-CLOUD = {"anthropic": ("Anthropic API", "Claude", "ANTHROPIC_API_KEY", "claude"), "openai": ("OpenAI API", "ChatGPT", "OPENAI_API_KEY", "openai")}
+CLOUD = {"anthropic": ("Anthropic API", "Claude", "ANTHROPIC_API_KEY", "claude"), "openai": ("OpenAI API", "ChatGPT", "OPENAI_API_KEY", "openai"),
+         "deepseek": ("DeepSeek API", "DeepSeek", "DEEPSEEK_API_KEY", "deepseek")}
 CLOUD_NOTES = {"claude-sonnet-5-5": "balanced: the usual choice for coding", "claude-opus-5-5": "strongest, slowest, dearest", "claude-haiku-5-5": "fastest and cheapest",
-               "gpt-5": "OpenAI's flagship", "gpt-5-mini": "faster and cheaper", "gpt-4.1": "strong at code, no reasoning step"}
+               "gpt-5": "OpenAI's flagship", "gpt-5-mini": "faster and cheaper", "gpt-4.1": "strong at code, no reasoning step",
+               "deepseek-flash": "cheap and fast", "deepseek-v4-pro": "DeepSeek's larger model, no images"}
 
 
 def cloud_entries(s=None) -> List[Entry]:
@@ -103,7 +105,7 @@ def gemini_entry(model: str, have_key: Optional[bool] = None, active: bool = Fal
 def custom_cloud_entry(token: str) -> Optional[Entry]:
     """`/model claude:<any model id>` or `/model gpt:<any model id>`: a model atun has no row for."""
     head, _, name = token.strip().partition(":")
-    prov = {"claude": "anthropic", "anthropic": "anthropic", "gpt": "openai", "chatgpt": "openai", "openai": "openai"}.get(head.lower())
+    prov = {"claude": "anthropic", "anthropic": "anthropic", "gpt": "openai", "chatgpt": "openai", "openai": "openai", "deepseek": "deepseek", "ds": "deepseek"}.get(head.lower())
     if not prov or not name.strip():
         return None
     where, label = CLOUD[prov][0], CLOUD[prov][1]
@@ -142,7 +144,7 @@ def find(token: str, items: List[Entry]) -> Optional[Entry]:
             return e
     if t in ("atun", "atun model", "server"):
         return next((e for e in items if e.kind == "atun"), None)
-    for names, prov in ((("claude", "anthropic"), "anthropic"), (("gpt", "chatgpt", "openai"), "openai")):
+    for names, prov in ((("claude", "anthropic"), "anthropic"), (("gpt", "chatgpt", "openai"), "openai"), (("deepseek", "ds"), "deepseek")):
         if t in names:                                  # the one in use, else the first (best) row of that provider
             rows = [e for e in items if e.provider == prov]
             return next((e for e in rows if e.active), rows[0] if rows else None)
@@ -162,7 +164,7 @@ def find(token: str, items: List[Entry]) -> Optional[Entry]:
     return next((e for e in items if t and t in e.name.lower()), None)
 
 
-NAMES = {"anthropic": "Claude", "openai": "ChatGPT", "gemini": "Gemini"}
+NAMES = {"anthropic": "Claude", "openai": "ChatGPT", "gemini": "Gemini", "deepseek": "DeepSeek"}
 
 
 def label(e: Entry) -> str:

@@ -200,17 +200,18 @@ def choose_provider(state: dict) -> str:
             "Claude (Anthropic API): paid, strongest for code, " + ("signed in" if have_claude else "sign in with an API key (opens your browser)"),
             "ChatGPT (OpenAI): " + ("signed in" if have_gpt else "sign in with your ChatGPT account (opens your browser) or an API key"),
             "Set or replace the Claude API key",
-            "Set or replace the OpenAI API key"]
+            "Set or replace the OpenAI API key",
+            "DeepSeek API: paid, low cost, " + ("key found" if has_login("deepseek") else "needs your API key")]
     default = (1 if saved == "gemini" and have else 2 if saved == "atun-model" and atun_have else 5 if saved == "anthropic" and have_claude
-               else 6 if saved == "openai" and have_gpt else 0)
+               else 6 if saved == "openai" and have_gpt else 9 if saved == "deepseek" and has_login("deepseek") else 0)
     i = menu("Where should the model run?", opts, default)
     if i == 7 or i == 8:                                  # replace the Claude / OpenAI key, then use it
         if run_setup_provider("claude" if i == 7 else "openai", ask=getpass.getpass, force_ask=True) != 0:
             return "ollama"
         i = 5 if i == 7 else 6
-    if i in (5, 6):
-        prov = "anthropic" if i == 5 else "openai"
-        have_key = has_login("anthropic" if i == 5 else "openai")
+    if i in (5, 6, 9):
+        prov = {5: "anthropic", 6: "openai", 9: "deepseek"}[i]
+        have_key = has_login(prov)
         if not have_key and run_setup_provider(prov) != 0:
             print(red("  that provider is not usable (see above): using the local model for now."))
             os.environ["ATUN_PROVIDER"] = "ollama"

@@ -93,7 +93,7 @@ def test_the_model_list_is_short_one_line_per_row_and_one_row_per_provider(monke
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test-0123456789012345")
     items = catalog.entries(have_key=False)
     lines = catalog.render(items)
-    assert len(lines) == len(items) == 6 and all("\n" not in line and len(line) < 80 for line in lines)
+    assert len(lines) == len(items) == 7 and all("\n" not in line and len(line) < 80 for line in lines)
     text = "\n".join(lines)
     assert "qwen3:14b" in text and "this computer" in text and "loaded" in text
     assert "Gemini · free tier" in text and "Claude · claude-sonnet-5-5" in text and "ChatGPT · gpt-5" in text and "Your server" in text

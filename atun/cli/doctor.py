@@ -107,7 +107,8 @@ def check_provider() -> List[Check]:
     rows = [Check("API models", "gemini key", has_key or s.provider != "gemini",
                   "configured" if has_key else "not configured", critical=s.provider == "gemini" and not has_key,
                   hint="run `atun setup-provider gemini`")]
-    for prov, label, envs in (("anthropic", "claude key", ("ANTHROPIC_API_KEY",)), ("openai", "openai key", ("OPENAI_API_KEY",))):
+    for prov, label, envs in (("anthropic", "claude key", ("ANTHROPIC_API_KEY",)), ("openai", "openai key", ("OPENAI_API_KEY",)),
+                              ("deepseek", "deepseek key", ("DEEPSEEK_API_KEY",))):
         from atun.llm import chatgpt
         from atun.llm.factory import is_openai_cloud
         account = prov == "openai" and chatgpt.signed_in()
@@ -115,8 +116,8 @@ def check_provider() -> List[Check]:
         local_server = prov == "openai" and s.provider == "openai" and not is_openai_cloud()
         detail = (f"signed in with ChatGPT ({chatgpt.account_label()})" if account else "configured") if got else "not configured"
         rows.append(Check("API models", label, got or s.provider != prov or local_server, detail,
-                          critical=s.provider == prov and not got and not local_server, hint=f"run `atun login {'chatgpt' if prov == 'openai' else 'claude'}`"))
-    if s.provider in ("anthropic", "openai"):
+                          critical=s.provider == prov and not got and not local_server, hint=f"run `atun login {'chatgpt' if prov == 'openai' else 'claude' if prov == 'anthropic' else prov}`"))
+    if s.provider in ("anthropic", "openai", "deepseek"):
         rows.append(Check("API models", "model in use", True, f"{s.provider}: {s.model}"))
     if s.provider == "atun-model":                      # the saved Atun model login: is the server reachable and does it still accept the token?
         from atun.llm.factory import LLMConfigError, atun_server

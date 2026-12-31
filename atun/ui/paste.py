@@ -14,7 +14,7 @@ except ImportError:        # Windows
 
 KNOWN_COMMANDS = {
     "exit", "quit", "q", "help", "mode", "plan", "status", "cd", "dirs", "jail", "allow", "revoke", "approvals", "permissions", "compact", "rewind",
-    "sessions", "resume", "cost", "model", "login", "logout", "quota", "reset", "test", "fix", "undo", "diff", "todo", "ps", "logs", "stop",
+    "sessions", "resume", "cost", "model", "login", "logout", "quota", "usage", "reset", "test", "fix", "undo", "diff", "todo", "ps", "logs", "stop",
     "build", "script", "lang", "langs", "continue", "restart", "bg", "jobs", "job", "kill", "fg", "tell", "troupe", "show", "save", "load", "run", "restore", "out", "expand", "steps", "verbose", "notes", "tools", "export", "view", "product", "skill", "skills", "diagrams", "verify",
 }
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07|\x1b\[200~|\x1b\[201~|\[20[01]~")
@@ -106,7 +106,7 @@ def read_message(prompt: str, first: Optional[str] = None) -> str:
     """One user message: a multi-line paste is joined, then cleaned. Raises EOFError/KeyboardInterrupt like input()."""
     PENDING.clear()
     line = first if first is not None else input(rl_safe(prompt))
-    if line.startswith((CYCLE_KEY, EXPAND_KEY)):         # a key macro: hand it to the REPL as it is (str.strip would eat the control char)
+    if line.startswith((CYCLE_KEY, EXPAND_KEY, USAGE_KEY)):         # a key macro: hand it to the REPL as it is (str.strip would eat the control char)
         return line
     if first is None and sys.stdin.isatty():
         more = _drain()
@@ -148,6 +148,7 @@ def install_completion() -> bool:
 # ---------------------------------------------------------------------- the mode key
 CYCLE_KEY = "\x1d"          # a control character the key macro puts in front of the line; it never occurs when typing
 EXPAND_KEY = "\x1e"         # Ctrl+O: expand the steps of the last turn (same trick: the macro submits the line with this in front)
+USAGE_KEY = "\x1f"           # Ctrl+U: the usage screen
 
 
 def bind_mode_key() -> bool:
@@ -156,9 +157,10 @@ def bind_mode_key() -> bool:
     rl = sys.modules.get("readline")
     if rl is None or not sys.stdin.isatty():
         return False
-    for seq in (r"\e[Z", r"\em", r"\e\t"):
+    for seq in (r"\e[Z", r"\em", r"\e\t", r"\e[27;5;9~", r"\e[9;5u"):
         rl.parse_and_bind(f'"{seq}": "\\C-a\\C-v\\C-]\\C-m"')
     rl.parse_and_bind('"\\C-o": "\\C-a\\C-v\\C-^\\C-m"')             # Ctrl+O
+    rl.parse_and_bind('"\\C-u": "\\C-a\\C-v\\C-_\\C-m"')             # Ctrl+U
     return True
 
 

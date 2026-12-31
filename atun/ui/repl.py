@@ -26,6 +26,7 @@ from atun.tools.files import syntax_check
 from atun.tools.planning import render_todos, todo_view
 from atun.tools.registry import make_tools
 from atun.tools.shell import detect_test_command, exit_code, gated_run, project_dir, with_cd
+from atun.ui import paste, usage_view
 from atun.ui.dock import Dock
 from atun.ui.jobs import Approvals, JobManager
 from atun.ui.markdown import render_markdown, strip_line_numbers
@@ -44,6 +45,7 @@ from atun.ui.menus import (
 from atun.ui.paste import (
     CYCLE_KEY,
     EXPAND_KEY,
+    USAGE_KEY,
     answer_or_park,
     bind_mode_key,
     install_completion,
@@ -57,12 +59,13 @@ from atun.ui.render import clear_screen, cyan, dim, green, red, yellow
 from atun.ui.status import StatusLine, fmt_tokens
 from atun.ui.transcript import Transcript, expand_press, header
 
-BUSY_OK = {"status", "tell", "stop", "fg", "bg", "jobs", "job", "kill", "troupe", "steps", "out", "expand", "view", "export", "help", "quota", "cost", "verbose", "exit", "quit", "q", "dirs", "allow", "revoke", "todo", "approvals", "permissions"}
+BUSY_OK = {"status", "tell", "stop", "fg", "bg", "jobs", "job", "kill", "troupe", "steps", "out", "expand", "view", "export", "help", "quota", "usage", "cost", "verbose", "exit", "quit", "q", "dirs", "allow", "revoke", "todo", "approvals", "permissions"}
 CONTINUE_WORDS = re.compile(r"(continue|go on|keep going|carry on|resume|retry|try again|proceed)[.!]?", re.I)
 
 HELP = """ask anything in plain language; the agent reads your code, analyzes, proposes, edits, tests and debugs.
 
   /mode [name|number|next]     show the modes and switch (manual, auto-edit, auto, plan); Shift+Tab / Alt+M / Alt+Tab cycle
+  /usage [days]                 DeepSeek balance, requests, tokens and cost with graphs (also Ctrl+U; Ctrl+U again closes)
   /plan [on|off]                read-only: investigate and propose, change nothing
   /fix [cmd]                    run tests (auto-detected), let the model fix, re-run... until they pass
   /undo                         undo the last edit        /diff   list files changed this session
@@ -159,10 +162,12 @@ def _offer_trust(sess: Session) -> None:
 def _use_remembered(mem: dict) -> bool:
     """Apply the folder's remembered mode, provider and model without asking (they were the default last time).
     False when they cannot be used (Gemini without a key): the usual menus run instead."""
-    from atun.config import get_api_key, saved_state
+    from atun.config import CLOUD_DEFAULT_MODELS, cloud_model_key, get_api_key, saved_state
     if mem.get("provider") == "gemini" and not get_api_key("GEMINI_API_KEY", "GOOGLE_API_KEY"):
         return False
     if mem.get("provider") == "anthropic" and not get_api_key("ANTHROPIC_API_KEY"):
+        return False
+    if mem.get("provider") == "deepseek" and not get_api_key("DEEPSEEK_API_KEY"):
         return False
     if mem.get("provider") == "openai":
         from atun.llm.factory import is_openai_cloud
@@ -171,10 +176,14 @@ def _use_remembered(mem: dict) -> bool:
     if mem.get("provider") == "atun-model" and not (get_api_key("ATUN_REMOTE_TOKEN") and saved_state("remote_url")):
         return False                                  # the Atun model login is gone: the usual menus run instead
     which = (mem.get("gemini_models") or "gemini pool") if mem.get("provider") == "gemini" else mem.get("model", "?")
+    leftover = mem.get("provider") in ("anthropic", "openai", "deepseek") and mem.get("model") == saved_state("model")   # a local model's name
+    if leftover:
+        os.environ.pop("ATUN_MODEL", None)
+        which = saved_state(cloud_model_key(mem["provider"])) or CLOUD_DEFAULT_MODELS[mem["provider"]]
     print(f"\n{cyan('Using last time:')} mode {green(mem.get('mode', 'manual'))} · {mem.get('provider', 'ollama')} · {which} "
           f"{dim('(/mode and /model change it)')}")
     os.environ["ATUN_PROVIDER"] = mem.get("provider", "ollama")
-    if mem.get("provider") in ("ollama", "atun-model", "anthropic", "openai") and mem.get("model"):
+    if not leftover and mem.get("provider") in ("ollama", "atun-model", "anthropic", "openai", "deepseek") and mem.get("model"):
         os.environ["ATUN_MODEL"] = mem["model"]
     if mem.get("gemini_models"):
         os.environ["ATUN_GEMINI_MODELS"] = mem["gemini_models"]
@@ -213,8 +222,9 @@ def banner_status(sess: Session, short: bool = False) -> str:
         which = " + ".join(gemini_models()) if short else "gemini " + " + ".join(gemini_models())
     elif s.provider == "atun-model":
         which = f"Atun model · {s.model}"
-    elif s.provider in ("anthropic", "openai"):
-        which = f"{'Claude' if s.provider == 'anthropic' else 'ChatGPT'} · {s.model}"
+    elif s.provider in ("anthropic", "openai", "deepseek"):
+        from atun.llm.catalog import NAMES
+        which = f"{NAMES[s.provider]} · {s.model}"
     else:
         which = s.model if short else f"model {s.model}"
     if short:
@@ -248,7 +258,7 @@ def repl(root: Optional[Path] = None, mode: Optional[str] = None, plan: bool = F
         os.environ["ATUN_MODEL"] = model
     elif start_model and interactive and get_settings().provider == "ollama" and not remembered:
         choose_model(state)
-    elif state.get("model") and "ATUN_MODEL" not in os.environ:
+    elif state.get("model") and "ATUN_MODEL" not in os.environ and get_settings().provider in ("ollama", "atun-model"):   # a cloud provider has its own
         os.environ["ATUN_MODEL"] = state["model"]
     if start_model and interactive and get_settings().provider == "ollama" and not remembered:
         offer_native_variant(state)
@@ -284,6 +294,23 @@ def repl(root: Optional[Path] = None, mode: Optional[str] = None, plan: bool = F
 
     mode_tip: dict = {}
 
+    def ask_line(prompt: str) -> str:
+        """input() for a question of the agent. A key that submits the line (Ctrl+U usage, Ctrl+O, the mode key) is not an answer: its control
+        character counts as blank, so it used to read as an empty reply ("no"). Do what the key does and ask again."""
+        while True:
+            a = input(prompt)
+            if not a.startswith((USAGE_KEY, EXPAND_KEY, CYCLE_KEY)):
+                return a
+            if a.startswith(USAGE_KEY):
+                usage_view.show()
+                dock.reframe()
+            if a[1:]:                                          # what was typed comes back on the question; the message box keeps its own text
+                kept = paste.PENDING.get("text")
+                prefill(a[1:])
+                paste.PENDING.pop("text", None)
+                if kept:
+                    paste.PENDING["text"] = kept
+
     def confirm_cmd(cmd: str, reason: str) -> bool:
         with status.suspended():
             print(f"\n  {yellow('? run:')} {cmd}\n    {dim(reason)}")
@@ -314,7 +341,7 @@ def repl(root: Optional[Path] = None, mode: Optional[str] = None, plan: bool = F
                                  + (f" / [p]rogram: every `{wide}` command" if wide and wide != narrow else ""))
                     valid = {"y", "yes", "n", "no", "s", "session", "a", "always", "p", "program"}
                 for _try in range(3):
-                    a = answer_or_park(input(f"    allow? {menu_text}: "), valid)
+                    a = answer_or_park(ask_line(f"    allow? {menu_text}: "), valid)
                     if a in valid or a == "":
                         break
                     print(dim(f"    that was not one of the choices (arrow keys and other keys are not answers): type one of {', '.join(sorted(x for x in valid if len(x) == 1))}"))
@@ -358,7 +385,7 @@ def repl(root: Optional[Path] = None, mode: Optional[str] = None, plan: bool = F
                                 red(ln) if ln.startswith("-") and not ln.startswith("---") else dim(ln)))
             try:
                 for _try in range(3):
-                    a = answer_or_park(input("    apply? [y]es / [n]o / [a]ll edits this session: "), {"y", "n", "a", "yes", "no", "all"})
+                    a = answer_or_park(ask_line("    apply? [y]es / [n]o / [a]ll edits this session: "), {"y", "n", "a", "yes", "no", "all"})
                     if a in ("y", "yes", "n", "no", "a", "all", ""):
                         break
                     print(dim("    that was not one of the choices: type y, n or a"))
@@ -375,7 +402,7 @@ def repl(root: Optional[Path] = None, mode: Optional[str] = None, plan: bool = F
         with status.suspended():
             print(f"\n  {cyan('? atun asks:')} {q}")
             try:
-                return input("    > ").strip()
+                return ask_line("    > ").strip()
             except (EOFError, KeyboardInterrupt):
                 return ""
 
@@ -386,7 +413,7 @@ def repl(root: Optional[Path] = None, mode: Optional[str] = None, plan: bool = F
             try:
                 menu_text = ("[s]ession (the sandbox mounts it; covers " + covers + ") / [a]lways in this project / [n]o") if sess.jail_mode == "bwrap" \
                     else f"[o]nce / [s]ession (covers {covers}) / [a]lways in this project / [n]o"
-                a = input(f"    allow? {menu_text}: ").strip().lower()
+                a = ask_line(f"    allow? {menu_text}: ").strip().lower()
             except (EOFError, KeyboardInterrupt):
                 return "deny"
         return ("always" if a in ("a", "always") and not sess.policy.locked else "session" if a in ("s", "session", "a", "always")
@@ -630,6 +657,9 @@ def repl(root: Optional[Path] = None, mode: Optional[str] = None, plan: bool = F
                     except EOFError:
                         return "watch"
                     status.defer = True
+                    if line.startswith(USAGE_KEY):
+                        usage_screen(line[1:])
+                        continue
                     if line.startswith((CYCLE_KEY, EXPAND_KEY, "\x00")):
                         continue
                     if dock.active and line.strip():
@@ -898,6 +928,18 @@ def repl(root: Optional[Path] = None, mode: Optional[str] = None, plan: bool = F
     if agent.last_stop not in ("", "done"):                # a resumed session whose last turn never finished
         print(yellow(f"  the last turn did not finish: {STOP_REASONS.get(agent.last_stop, agent.last_stop)}.") + dim("  /continue resumes it"))
 
+    def usage_screen(typed: str, arg: str = "") -> None:
+        """Full screen until Ctrl+U; output from a turn that is running waits meanwhile."""
+        status.defer = True
+        try:
+            with status.suspended():
+                usage_view.show(arg, live=busy_text)
+        finally:
+            dock.reframe()
+            status.flush()
+        if typed:
+            prefill(typed)
+
     def read_line() -> str:
         if not dock.active:
             tag = "plan" if sess.plan_only else sess.mode
@@ -946,6 +988,11 @@ def repl(root: Optional[Path] = None, mode: Optional[str] = None, plan: bool = F
                 print("\033[A\033[2K", end="")                   # erase the line the macro submitted
             print(dim(f"  mode: {apply_mode(nxt)} — {MODE_HELP[mode_name()]}"))
             prefill(typed)
+            continue
+        if line.startswith(USAGE_KEY):                    # Ctrl+U: the usage screen, then the typed text back
+            if sys.stdout.isatty() and not dock.active:
+                print("\033[A\033[2K", end="")
+            usage_screen(line[1:])
             continue
         if line.startswith(EXPAND_KEY):                   # Ctrl+O: show what the last turn's steps did, and give the typed text back
             typed = line[1:]
@@ -1079,7 +1126,7 @@ def repl(root: Optional[Path] = None, mode: Optional[str] = None, plan: bool = F
                 print(red(f"  {e}"))
                 done = None
             if not arg.strip():
-                print(dim("  /logout claude | chatgpt | gemini   removes the stored key"))
+                print(dim("  /logout claude | chatgpt | gemini | deepseek   removes the stored key"))
             elif done is not None:
                 print(green(f"  signed out of {arg.strip()}: the key is removed") if done else dim(f"  no stored {arg.strip()} key"))
                 reset_cache()
@@ -1317,6 +1364,8 @@ def repl(root: Optional[Path] = None, mode: Optional[str] = None, plan: bool = F
                 print(f"  {m.id}  {m.label()}")
         elif cmd == "resume":
             _resume(agent, sess, arg or "pick")
+        elif cmd == "usage":
+            usage_screen("", line.partition(" ")[2])
         elif cmd == "cost":
             u = agent.usage
             print(f"model calls: {u['calls']}  tokens in/out: {u['input']}/{u['output']}  "
@@ -1344,7 +1393,7 @@ def repl(root: Optional[Path] = None, mode: Optional[str] = None, plan: bool = F
                         have_key = run_setup_provider("gemini") == 0          # checks the key with Google before it is saved
                     except (EOFError, KeyboardInterrupt, OSError):
                         have_key = False
-                if ent is not None and ent.provider in ("gemini", "anthropic", "openai") and sys.stdin.isatty() and (
+                if ent is not None and ent.provider in ("gemini", "anthropic", "openai", "deepseek") and sys.stdin.isatty() and (
                         had_key if ent.provider == "gemini" else __import__("atun.llm.login", fromlist=["x"]).has_login(ent.provider)):
                     from atun.llm.login import LABELS
                     from atun.llm.setup_provider import run_setup_provider
@@ -1381,12 +1430,12 @@ def repl(root: Optional[Path] = None, mode: Optional[str] = None, plan: bool = F
                             if warm["t"] is not None and warm["t"].is_alive():
                                 warm["t"].join(timeout=120)
                             catalog.release_local(lambda m: print(dim(f"  {m}")))        # the local model no longer needs the GPU
-                elif ent.provider in ("anthropic", "openai"):
+                elif ent.provider in ("anthropic", "openai", "deepseek"):
                     from atun.config import cloud_model_key, saved_state
                     from atun.llm.factory import is_openai_cloud
                     from atun.llm.login import has_login
                     from atun.llm.setup_provider import run_setup_provider
-                    needs_key = not has_login(ent.provider) and (ent.provider == "anthropic" or is_openai_cloud())
+                    needs_key = not has_login(ent.provider) and (ent.provider != "openai" or is_openai_cloud())
                     ok_key = True
                     if needs_key:
                         print(dim(f"  not signed in to {ent.where.replace(' API', '')} yet: signing in (your browser opens; nothing is saved until it is checked)"))
@@ -1395,7 +1444,7 @@ def repl(root: Optional[Path] = None, mode: Optional[str] = None, plan: bool = F
                         except (EOFError, KeyboardInterrupt):
                             ok_key = False
                     if not ok_key:
-                        print(red("  not changed: run `atun setup-provider " + ("claude" if ent.provider == "anthropic" else "openai") + "` to set the key"))
+                        print(red("  not changed: run `atun setup-provider " + ("claude" if ent.provider == "anthropic" else ent.provider) + "` to set the key"))
                     else:
                         print(dim("  " + catalog.explain(ent)))
                         was_local = get_settings().provider == "ollama"
@@ -1444,8 +1493,8 @@ def repl(root: Optional[Path] = None, mode: Optional[str] = None, plan: bool = F
             from atun.llm.factory import gemini_models
             print(f"provider: {s.provider}   " + (f"pool: {', '.join(gemini_models())}  (fallback: local {s.model})"
                                                  if s.provider == "gemini" else f"model: {s.model}"))
-            if s.provider in ("anthropic", "openai"):
-                print(dim("  billed to your account · /model lists Claude, ChatGPT, Gemini, your atun server and local models"))
+            if s.provider in ("anthropic", "openai", "deepseek"):
+                print(dim("  billed to your account · /model lists Claude, ChatGPT, DeepSeek, Gemini, your atun server and local models"))
         elif cmd == "quota":
             from atun.llm.factory import get_llm
             try:

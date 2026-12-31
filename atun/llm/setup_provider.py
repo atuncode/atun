@@ -1,4 +1,4 @@
-"""`atun setup-provider gemini|claude|openai|atun-model`: store an API key (owner-only file), check it works against the provider, show what it can use."""
+"""`atun setup-provider gemini|claude|openai|deepseek|atun-model`: store an API key (owner-only file), check it works against the provider, show what it can use."""
 import getpass
 import json
 import os
@@ -66,6 +66,12 @@ def list_openai_models(key: str, base_url: str = OPENAI_URL, opener: Callable = 
     return sorted(ids)
 
 
+def list_deepseek_models(key: str, opener: Callable = urllib.request.urlopen) -> List[str]:
+    from atun.llm.deepseek import DEEPSEEK_URL
+    req = urllib.request.Request(DEEPSEEK_URL + "/models", headers={"Authorization": f"Bearer {key}"})
+    return sorted(_models_request(req, "DeepSeek", opener))
+
+
 def pick_model(provider: str, available: List[str]) -> str:
     """Keep the model the person already chose if the key can use it, else the best known one it can, else the first it offers."""
     current = saved_state(cloud_model_key(provider))
@@ -92,7 +98,7 @@ def run_setup_provider(provider: str, key: Optional[str] = None, opener: Callabl
     p = get_provider(provider)
     if p.kind == "atun":
         return run_setup_atun(url, key, opener, ask)
-    if p.kind in ("anthropic", "openai"):
+    if p.kind in ("anthropic", "openai", "deepseek"):
         return run_setup_cloud(p, key, opener, ask, force_ask)
     if p.kind != "gemini":
         print(f"{p.name} needs no key setup here (ollama is local)", file=sys.stderr)
@@ -174,7 +180,7 @@ def run_setup_cloud(p, key: Optional[str], opener: Callable = urllib.request.url
     """Claude (Anthropic) and ChatGPT (OpenAI, or any OpenAI-compatible server): ask for the key hidden, prove it against the API, store it owner-only,
     choose a model the key can really use, and make this the provider."""
     from atun.llm.factory import is_openai_cloud, openai_base_url
-    label = "Claude (Anthropic)" if p.kind == "anthropic" else "ChatGPT (OpenAI)"
+    label = {"anthropic": "Claude (Anthropic)", "deepseek": "DeepSeek"}.get(p.kind, "ChatGPT (OpenAI)")
     base = ""
     if p.kind == "openai":
         base = openai_base_url() if (os.getenv("OPENAI_BASE_URL") or saved_state("openai_base_url")) else OPENAI_URL
@@ -189,7 +195,7 @@ def run_setup_cloud(p, key: Optional[str], opener: Callable = urllib.request.url
             except (EOFError, KeyboardInterrupt):
                 return 1
         save_state_values(openai_auth="apikey")
-    cloud = p.kind == "anthropic" or is_openai_cloud(base)
+    cloud = p.kind in ("anthropic", "deepseek") or is_openai_cloud(base)
     if p.kind == "anthropic" and sys.stdin.isatty() and ask is getpass.getpass and not key:
         print("  Claude accounts (Pro/Max) can only sign in inside Claude Code: Anthropic does not allow other apps to offer that. atun uses an API key from the Anthropic Console.")
     from atun.llm.login import ask_for_key
@@ -202,7 +208,10 @@ def run_setup_cloud(p, key: Optional[str], opener: Callable = urllib.request.url
                 print("no key given", file=sys.stderr)
                 return 1
         try:
-            models = list_anthropic_models(key, opener) if p.kind == "anthropic" else list_openai_models(key or "", base, opener)
+            if p.kind == "openai":
+                models = list_openai_models(key or "", base, opener)
+            else:
+                models = (list_anthropic_models if p.kind == "anthropic" else list_deepseek_models)(key, opener)
             break
         except RuntimeError as e:
             print(f"[atun] {e}", file=sys.stderr)

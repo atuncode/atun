@@ -207,4 +207,4 @@ FEEDBACK = """The controller verified your changes and found problems:
 
 {problems}
 
-Fix them (read the files first), then say plainly what you changed. If a problem is expected or not yours, say so and why. Do not claim success unless the checks pass."""
+Fix them (read the files first), then say plainly what you changed in this fix. Your earlier report is shown to the user together with this answer, so do not repeat it. If a problem is expected or not yours, say so and why. Do not claim success unless the checks pass."""

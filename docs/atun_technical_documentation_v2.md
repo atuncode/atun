@@ -1,33 +1,65 @@
 ---
 title: atun
-subtitle: Technical Documentation — Architecture, Deployment, Configuration & Skills
+subtitle: Technical Documentation — Architecture, Deployment, Configuration, Security & Skills
 author: atun Engineering Team
-date: 2026-12-10
+date: 2026-12-31
 label: Technical documentation
 template: technical
-logo: /home/lechuck/Code/atun-web/assets/logos/square/atun-square-fish-navy-400.png
+logo: assets/atun-logo.png
 toc: true
-theme: midnight
+theme: corporate
+cover: band
+cards: outline
+tables: striped
+font: sans
+density: normal
 ---
 
 ::: pagebreak
 # 1. Overview
 
-atun is an open-source, local-first **agentic coding terminal**. It plans, writes code, executes it in a sandboxed workspace, reads the real errors and iterates until the tests pass. It runs on a **local model** (Ollama — nothing leaves your machine), or on **Claude, ChatGPT, Gemini**, or **your own atun server**: you choose where your code goes. The agent, tools, safety rules and documents are identical on every provider.
+atun is an open-source, local-first **agentic coding terminal**. It plans, writes code, executes it in a sandboxed workspace, reads the real errors and iterates until the tests pass. It runs on a **local model** (Ollama — nothing leaves your machine), or on **Claude, ChatGPT, Gemini, DeepSeek**, or **your own atun server**: you choose where your code goes. The agent, tools, safety rules and documents are identical on every provider.
 
 The project ships in two repositories: **atun-code** (the Python/Perl agentic terminal, this document's main subject) and **atun-web** (the static documentation site that publishes the same material, with architecture diagrams, model guides and a live browser demo).
 
-::: stat value="290" label="Source files" color=blue icon=code
+::: frame title="atun at a glance — one loop, one gate, any provider"
+![atun layered architecture](diagrams/atun_layers.png)
 :::
-::: stat value="264" label="Python modules" color=gray icon=terminal
+
+::: grid cols=3
+::: card icon=target color=blue title="What it is"
+An agentic coding terminal: plan, write, run, read the real errors, fix, repeat — until the tests pass.
 :::
-::: stat value="113" label="Test files" color=blue icon=check
+::: card icon=shield color=gray title="How it stays safe"
+Every side effect passes one permission gate: layered policy, a filesystem jail, secret redaction and an audit trail.
 :::
-::: stat value="5" label="Model providers" color=gray icon=cloud
+::: card icon=cloud color=blue title="Where it runs"
+Local Ollama by default; Claude, ChatGPT, Gemini, DeepSeek or your own atun server when you choose.
+:::
+:::
+::: stat value="313" label="Tracked files" color=blue icon=code
+:::
+::: stat value="150" label="Python modules" color=gray icon=terminal
+:::
+::: stat value="118" label="Test files" color=blue icon=check
+:::
+::: stat value="6" label="Model providers" color=gray icon=cloud
 :::
 ::: stat value="Apache 2.0" label="License" color=blue icon=shield
 :::
 ::: stat value="3.14+" label="Python required" color=gray icon=cpu
+:::
+::: chart type=hbar title="Python modules by layer" unit="modules"
+Layer, Modules
+tools, 40
+core, 20
+ui, 14
+llm, 14
+security, 12
+cli, 11
+code, 10
+runtime, 8
+server, 4
 :::
 
 ## 1.1 Key capabilities
@@ -85,7 +117,11 @@ The atun-web brand kit (logos, colours, diagrams) is the visual identity used th
 ::: pagebreak
 # 2. Software Architecture
 
-atun is a single Python package (`atun/`, 159 files) with clean layering: the CLI owns arguments and sessions, `core/` runs the agent loop, `tools/` is everything the model can call, `llm/` hides the provider behind one interface, `security/` gates every side effect, and `server/` re-exposes the same engine over MCP.
+atun is a single Python package (`atun/`, 166 files) with clean layering: the CLI owns arguments and sessions, `core/` runs the agent loop, `tools/` is everything the model can call, `llm/` hides the provider behind one interface, `security/` gates every side effect, and `server/` re-exposes the same engine over MCP.
+
+::: frame title="Layered architecture — from the CLI to the provider"
+![atun layered architecture](diagrams/atun_layers.png)
+:::
 
 ## 2.1 Package layout
 
@@ -96,8 +132,8 @@ atun is a single Python package (`atun/`, 159 files) with clean layering: the CL
 | Agent core | `atun/core/` (agent, fixloop, build, compaction, context) | Planning, tool dispatch, iteration loop, context management |
 | Tools | `atun/tools/` (38 modules) | Files, search, shell, background processes, web, browser, docs, charts, diagrams, claims |
 | Languages & code | `atun/code/` | Language detection, repo map, error parsing, per-language instructions, knowledge base |
-| LLM | `atun/llm/` (factory, ollama, chatgpt, catalog) | Provider factory, Ollama bootstrap, model catalog, login flows |
-| Security | `atun/security/` (policy, hooks, gate, redact, audit, jail) | Permission policy, approval hooks, secret redaction, audit log, path jail |
+| LLM | `atun/llm/` (factory, ollama, chatgpt, deepseek, catalog, usage, ratelimit) | Provider factory, Ollama bootstrap, model catalog, login flows, DeepSeek client, usage/cost log, rate limiter |
+| Security | `atun/security/` (gate, policy, permissions, jail, sandbox, redact, audit, hooks, remembered, pentest, evidence) | Permission gate, layered policy, command classifier, path jail, sandbox, secret redaction, audit log, hooks, remembered approvals, scan scope |
 | Runtime | `atun/runtime/` (session, procs, guard, mcphub, llmbridge) | Session state, background processes, dependency guard, MCP hub |
 | Server | `atun/server/` (mcp, remote, tokens) | MCP-over-HTTP service, remote sessions, token store and scopes |
 | Config | `atun/config.py`, `atun/gpu.py` | Settings dataclass, filesystem locations, GPU detection and Ollama profiles |
@@ -150,26 +186,32 @@ Every tool is a Python function with a JSON-schema description. The model calls 
 | Claude (Anthropic) | `anthropic` | `claude-sonnet-5-5` | key checked against the API, stored owner-only in `~/.config/atun/keys.env` |
 | ChatGPT (OpenAI) | `openai` | `gpt-5` | also any OpenAI-compatible endpoint (LM Studio, vLLM, llama.cpp) |
 | Gemini (Google) | `gemini` | Flash-Lite pool | free tier: paced requests with local fallback |
+| DeepSeek | `deepseek` | `deepseek-flash` | OpenAI-compatible API at `api.deepseek.com`; key in `DEEPSEEK_API_KEY`; see §2.4.1 |
 | Your atun server | `atun-model` | what the server runs | token + scope auth, see §4.2 |
 
 Vision is capability-checked before use: a text-only model is never handed an image.
 
+### 2.4.1 DeepSeek specifics
+
+`atun/llm/deepseek.py` subclasses the OpenAI client (`DeepSeekChat`) because the generic client gets two things wrong for DeepSeek:
+
+- **Reply limit name.** DeepSeek calls it `max_tokens`, not `max_completion_tokens`; the payload is rewritten before sending.
+- **Thinking mode.** When thinking is on, every earlier assistant turn must carry its `reasoning_content` back when the request offers tools — otherwise DeepSeek answers HTTP 400. The client re-attaches the stored reasoning to each assistant message on the way out, and captures `reasoning_content` from both full responses and streamed chunks (chunks are concatenated, so the pieces join up).
+
+Thinking is **off unless `ATUN_THINK=1`**: it is slower and bills more output. When thinking is off, `temperature` is passed; when on, it is omitted (DeepSeek ignores it in thinking mode). The client is built with `max_retries=2`, `stream_usage=True` and a `Recorder` callback so every request is counted.
+
+### 2.4.2 Usage, cost and rate limits
+
+Two modules keep cloud usage honest:
+
+**`atun/llm/usage.py` — what DeepSeek cost.** DeepSeek's API reports only the account balance (`GET /user/balance`); the usage history on `platform.deepseek.com` needs a browser login, so atun keeps its own log: one JSON line per request in `$ATUN_STATE_DIR/usage/deepseek.jsonl` (time, model, input/cached/output tokens, estimated cost — never any text). Requests made by other programs with the same key are not in it. Prices are USD per 1M tokens off-peak (input miss, input cached, output): `deepseek-flash` 0.15 / 0.003 / 0.60, `deepseek-v4-pro` 0.66 / 0.022 / 1.98; **peak hours cost double** (weekdays 01–04 and 06–10 UTC). `balance(key, url)` returns the account balance or a plain-language error; the key goes only to DeepSeek and never into the message.
+
+**`atun/llm/ratelimit.py` — staying under the limits.** `RateLimiter` paces requests per minute, counts input tokens per minute and requests per day, and keeps the daily count on disk (`$ATUN_USAGE_DIR` or `$ATUN_STATE_DIR/usage/<model>.json`) so every session and every command shares one budget. It sleeps just long enough to stay under the limits instead of letting the API reject the call; a warning fires at 80 % of the daily quota; `DailyLimitReached` is raised when the day's requests are spent. Daily quotas reset at **midnight Pacific time** (when Google resets them). Limits are per model (`atun/llm/providers.py`), which is why a router can stack several free-tier pools; `limits.json` in the config directory overrides the built-in table.
+
 ## 2.5 Security model (client)
 
-::: grid cols=2
-::: card icon=lock color=blue title="Sandbox"
-On Linux every execution is bounded: time, memory, output size and process count. `ATUN_NO_NETWORK=true` cuts the network. The sandbox is a bound, not a security boundary — untrusted output is never run blindly.
-:::
-::: card icon=shield color=gray title="Permission modes"
-`/mode plan` (read-only: investigate and propose), default mode (edits shown as diffs with approval), `--auto` (proceeds, still asks for destructive cloud/shell actions). Plan mode also blocks skills that change files.
-:::
-::: card icon=search color=blue title="Audit & redaction"
-`security/audit.py` records what ran and what changed; `security/redact.py` strips secret-looking values from what the model sees and from logs. Keys stay in `~/.config/atun/keys.env` (owner-only).
-:::
-::: card icon=flag color=gray title="Trust boundaries"
-Images, web text and skill output are marked untrusted. MCP tools that send, delete or pay always ask first. Skill code runs only after an explicit `/skill trust`, bound to a content hash.
-:::
-:::
+Every command the agent runs passes through one permission gate (`atun/security/gate.py`), backed by layered settings, a filesystem jail, a resource-bounded sandbox, secret redaction and an audit trail. The full model — the gate's decision order, the four settings layers, the jail levels, hooks, remembered approvals and scan scope — is in **§7 Security Model**.
+
 
 ::: pagebreak
 # 3. Deployment
@@ -529,6 +571,97 @@ atun is 0.x: minor versions may change behaviour. The Ollama image pin (`0.40.18
 
 # 7. Security Model
 
+atun's security is enforced in code, in `atun/security/` (12 modules, ~2,200 lines), and in the deployment around it. The client-side model has one choke point — the permission gate — and a set of layers that can only make it stricter.
+
+## 7.1 The permission gate
+
+Every command the agent runs — shell, tests, `run_code`, background processes — passes through `authorize()` in `atun/security/gate.py`. It returns a denial message or `None`, plus who approved it. The decision order is fixed:
+
+::: frame title="The permission gate — how a command is decided"
+![The permission gate decision order](diagrams/atun_gate.png)
+:::
+
+The nine checks, in order — the first one that matches decides:
+
+1. **Hard deny-list** (`permissions.classify`) — commands that are never run, whatever the settings say.
+2. **Deny rules** — `policy.decide("Bash", command)`; a deny in any layer wins.
+3. **Jail** — when `jail_mode != "off"`, `path_tokens()` extracts the absolute, symlink-resolved paths a command appears to touch; anything outside the allowed directories asks first (read-only commands may be granted read, others read+write).
+4. **Ask rules / hook asks** — a rule or a `PreToolUse` hook can force a prompt even when the command would otherwise be allowed.
+5. **Read-only policy** — commands classified `ALLOW` (safe, read-only) run without asking.
+6. **Allow rules** — a matching `allow` rule runs the command, unless plan mode is on.
+7. **Auto mode** — `--auto` proceeds for commands `auto_ok()` accepts; inline scripts need a session approval.
+8. **Remembered approvals** — commands the user answered "always" to for this project.
+9. **User prompt** — otherwise the user is asked; in plan mode the command is refused with a proposal instead; with nobody to answer (non-interactive) an ask is a denial.
+
+Every denial and decline is logged (`shell.denied`, `shell.declined`) with its reason.
+
+## 7.2 Layered settings and permission rules
+
+`atun/security/policy.py` reads four layers, highest authority first:
+
+| Layer | File | Who sets it |
+|---|---|---|
+| managed | `<ATUN_MANAGED_DIR or /etc/atun>/managed-settings.json` | an administrator |
+| user | `<ATUN_CONFIG_DIR or ~/.config/atun>/settings.json` | you |
+| project | `<root>/.atun/settings.json` | checked in; may come from a cloned repo |
+| local | `<root>/.atun/settings.local.json` | private |
+
+The format is a subset of Claude Code's settings, so existing hook and permission snippets port over: `permissions.allow / ask / deny`, `maxMode`, `defaultMode`, `hooks`, `instructionFiles`, `allowManagedPermissionRulesOnly`, `allowManagedHooksOnly`, `disableAllHooks`. Rules are `Bash(npm test:*)`, `Read(.env)`, `Edit(infra/**)` and match by glob; a compound command is split on `&&`, `||`, `;` and `|` and every segment must match.
+
+The invariants are **tighten-only**:
+
+- deny beats ask beats allow, whatever layer each came from;
+- a lower layer can add deny/ask, but its allow can never override another layer's deny/ask;
+- `maxMode` is a ceiling — the lowest one across layers wins;
+- a managed file that exists but cannot be read **fails closed** (manual mode, no allow rules, no auto approvals);
+- a project's own `allow` rules and hooks are ignored until you trust them — a cloned repo must not be able to pre-approve commands or run code on its own.
+
+## 7.3 The filesystem jail
+
+`atun/security/jail.py` has two enforcement levels, weakest first:
+
+- **`paths`** — commands are scanned for path arguments; anything outside the allowed directories asks the user first. This is a **heuristic**: a command that builds a path at run time (`cat $(echo /et)c/passwd`) is not caught.
+- **`bwrap`** — the shell runs inside bubblewrap: the rest of the filesystem is read-only, `$HOME` is hidden, only the project and granted directories are writable. The kernel enforces it. Opt-in, because it also hides credentials (`~/.aws`, `~/.config/gcloud`) that cloud CLIs need unless you bind them explicitly.
+
+A `Scope` is the set of reachable directories: the project root, user grants, policy directories and the session's **private** temp directory — the shared `/tmp` is deliberately excluded because it holds other programs' files. Credential locations (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/gcloud`, `~/.kube`, `~/.docker`, `~/.netrc`, `/etc/shadow`, `/etc/sudoers`, `/root`, plus atun's own config and `trust.json`) are **never granted by a prompt**; only an explicit `Read(...)`/`Edit(...)` allow rule opens them. Toolchain and system binary directories are always readable/executable but never writable.
+
+## 7.4 The sandbox
+
+`atun/security/sandbox.py` runs generated code in a throwaway workspace with a timeout and resource limits (`RLIMIT_CPU`, `RLIMIT_FSIZE`, `RLIMIT_AS` on Linux), kills the whole process group on timeout, and truncates output to 8,000 characters. `ATUN_NO_NETWORK=true` cuts the network. **This is a bound, not a security boundary** — it stops a buggy script from hanging or flooding the machine; for untrusted code use a container or VM.
+
+## 7.5 Secret redaction
+
+`atun/security/redact.py` keeps secrets out of what the model sees and what is logged:
+
+- `redact()` strips private keys, AWS key IDs and secret access keys, GitHub/Slack/GCP tokens, bearer tokens, credentials in database URLs and `password=...`-style assignments.
+- `is_secret_file()` flags `.env`, `*.pem`, `id_rsa*`, `credentials`, `*.p12`, `*.pfx`, `*.key`, service-account JSON — content that is never shown to the model verbatim.
+- `child_env()` builds the environment for a shell, script or background process **without atun's own provider keys** (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`, `GEMINI_API_KEY`, `GOOGLE_API_KEY`, `ATUN_REMOTE_TOKEN`), so a `printenv` cannot put them in front of the model; `ATUN_PASS_ENV=NAME,NAME` hands chosen ones on.
+- `scrub_output()` removes atun's own key values by value, then anything shaped like a provider key (`sk-...`, `AIza...`, `ghp_...`, `AKIA...`).
+- Web and browser content is prefixed with an explicit untrusted-data marker.
+
+## 7.6 Audit trail
+
+`atun/security/audit.py` writes an append-only JSONL record of every command, edit and process action to `$ATUN_STATE_DIR/audit` (default `~/.local/state/atun/audit`), one file per day, owner-only (`0600`), with secrets redacted. Disable with `ATUN_AUDIT=false`. It is a local record for your own review — **not tamper-proof**.
+
+## 7.7 Hooks
+
+`atun/security/hooks.py` implements Claude Code's command protocol, so existing hook scripts work unchanged. Events: `PreToolUse`, `PostToolUse`, `UserPromptSubmit`, `SessionStart`, `Stop`. A hook is a shell command receiving a JSON object on stdin (`session_id`, `cwd`, `hook_event_name`, `tool_name`, `tool_input`, `tool_response`, `prompt`). Exit code 0 = ok (stdout may be JSON or context), 2 = **block** with stderr shown to the model, other = non-blocking warning. JSON stdout can return `{"decision":"block"}` or `hookSpecificOutput.permissionDecision` of `deny`/`ask`. **Hooks can only tighten**: a hook "allow" is ignored and can never override a permission rule or a prompt.
+
+## 7.8 Remembered approvals
+
+`atun/security/remembered.py` stores the commands you answered "always" to and the directories outside the project you allowed, in the **user's** config directory (`approvals.json`, owner-only), keyed by the project's real path — never read from the project folder, so a cloned repository cannot ship approvals for itself. Only things safe to repeat are remembered: a command auto mode would also refuse (cloud CLIs, `rm -rf`, `git push`, global installs, in-place edits) stays "this session only", and credential directories are never stored. Writes are atomic (temp file + `os.replace`).
+
+## 7.9 Scan scope (security tools)
+
+`atun/security/pentest.py` guards the security-scanning tools with two tiers:
+
+- **passive** (nmap default, nikto, nuclei default templates, ZAP baseline, gobuster/ffuf, whatweb) — the target must be a string the **user typed in their own message this turn**; never one the model read from a file, inferred from context, or reused from an earlier task. Checked fresh every call.
+- **active** (sqlmap, Metasploit, ZAP active scan, nuclei intrusive/exploit tags, `nmap -A`) — the target must additionally be in the project's **confirmed scope**. Confirming is a one-time step per target, after which active actions against it run without asking again, including across restarts.
+
+Scope lives in the user's config directory, keyed by the project's real path, never inside the project folder; entries record who/when for the audit trail and can be revoked or listed. `atun/security/evidence.py` normalizes scanner output into findings for `atun/tools/security_scan.py`.
+
+## 7.10 Deployment-side controls
+
 ::: grid cols=2
 ::: card icon=lock color=blue title="Network isolation"
 Server compute runs in private subnets (AWS) or behind nginx on a single host. No public IP on the agent runtime; all traffic enters through ALB + WAF or the host's nginx, which is the only TLS terminator.
@@ -544,7 +677,8 @@ CloudWatch + CloudTrail in AWS (logs, metrics, audit); on a single host, `docker
 :::
 :::
 
-The security layer in code (`atun/security/`) enforces these at runtime: path jails for file tools, secret refusal and commit gates in the browser tool (send/submit/apply/post/pay/delete require approval), and per-hop redirect checks on downloads.
+The browser tool adds its own gates: send/submit/apply/post/pay/delete require approval, and downloads check every redirect hop.
+
 
 # 8. Design Decisions
 
@@ -567,7 +701,7 @@ The security layer in code (`atun/security/`) enforces these at runtime: path ja
 |---|---|
 | `atun/` | the package: `cli/`, `core/`, `tools/`, `llm/`, `security/`, `ui/`, `config.py`, `gpu.py`, `skill.py` |
 | `server/` | Docker templates: `docker-compose.yml`, `Dockerfile`, `nginx.example.conf`, `scripts/` |
-| `tests/` | 113 test files; fakes and a demo MCP server for integration tests |
+| `tests/` | 118 test files; fakes and a demo MCP server for integration tests |
 | `evals/` | evaluation harness for model quality |
 | `docs/` | this documentation (`docs/` in the repository) |
 | `../atun-web/` | the public website: static HTML, brand assets (logos, diagrams), and the source of the enterprise architecture spec |
@@ -609,6 +743,6 @@ The security layer in code (`atun/security/`) enforces these at runtime: path ja
 - `../atun-web/md/SKILLS.md`, `SETUP.md`, `GPU.md` — deep dives mirrored in sections 4 and 5 here
 
 ## 9.5 About this document
-
 This documentation was produced **with atun itself**. The agent read the base code of atun-code and the atun-web repository, mapped the architecture, deployment, configuration and skills systems, drew the local topology diagram, and wrote and generated this PDF and DOCX — a working example of atun's own plan → generate → verify loop applied to its own documentation.
 
+**Version 2 (2026-12-31).** Reviewed against the current code base and extended with: the DeepSeek provider (§2.4.1), usage, cost and rate limits (§2.4.2), and a full security model (§7) covering the permission gate, layered settings, the filesystem jail, the sandbox, secret redaction, the audit trail, hooks, remembered approvals and scan scope. File and test counts were refreshed from the repository.

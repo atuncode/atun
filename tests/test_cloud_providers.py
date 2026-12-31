@@ -191,7 +191,7 @@ def test_model_list_offers_local_claude_chatgpt_gemini_and_your_server(monkeypat
     monkeypatch.setattr("atun.llm.catalog.ollama.installed_offline", lambda: [("qwen-a", 5_000_000_000)])
     items = catalog.entries()
     providers = {e.provider for e in items}
-    assert providers == {"ollama", "atun-model", "gemini", "anthropic", "openai"}
+    assert providers == {"ollama", "atun-model", "gemini", "anthropic", "openai", "deepseek"}
     claude = [e for e in items if e.provider == "anthropic"]
     assert [e.name for e in claude] == ["claude-sonnet-5-5"] and all("needs sign-in" in e.status for e in claude)         # ONE row per provider
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-x-1234567890123")

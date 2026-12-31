@@ -42,6 +42,10 @@ class LoopResult:
 CLOSER = r"(?![^.?!]*\b(?:here|happy|glad|available|know|anything|questions?|aquí|disponible|dudas)\b)"      # "I'll be here if you need anything." closes a reply: it promises no action
 PROMISE = re.compile(r"(\blet me\b(?! know)|\bi'?ll\b|\bi will\b|\bi'm going to\b|\bnow i\b|\bnext,? i\b|\bvoy a\b|\bahora voy\b|\bdéjame\b|\bprocedo\b)" + CLOSER + r"[^.?!]*[:.]?\s*$", re.I)
 
+# "On your go I will ..." promises nothing now: it waits for the user. Nudging it ("do it now") would make the model act on a proposal nobody approved.
+WAITS = re.compile(r"\b(on your (go|ok(ay)?|approval|confirmation|word)|(if|once|when|after) you (want|like|agree|approve|confirm|choose|decide|say|give)\w*|let me know|tell me (which|if|whether)|"
+                   r"shall i|should i|want me to|your call|say the word|si (quieres|apruebas|confirmas)|cuando (me )?(digas|confirmes|apruebes))\b", re.I)
+
 
 class AgentLoop:
     def __init__(self, llm: Any, tools: list, system: str, *, budget_tokens: int, max_steps: int = 40,
@@ -50,7 +54,7 @@ class AgentLoop:
                  refresh: Optional[Callable[[], Optional[list]]] = None, autoload: Optional[Callable[[str], bool]] = None,
                  on_interrupt: Optional[Callable[[], None]] = None, on_step: Optional[Callable[[List[BaseMessage]], None]] = None,
                  pending_work: Optional[Callable[[], List[str]]] = None, todo_view: Optional[Callable[[], str]] = None, todo_text: Optional[Callable[[], str]] = None, todo_all: bool = False, reply_cap: int = 0, window: int = 0,
-                 answer_contract: Optional[Callable[[], str]] = None):
+                 answer_contract: Optional[Callable[[], str]] = None, keep_prefix: bool = False, wire: Optional[Callable] = None):
         self.llm = llm
         self.tools = {t.name: t for t in tools}
         self.specs: Dict[str, ToolSpec] = specs_of(tools)
@@ -58,7 +62,7 @@ class AgentLoop:
         self.max_steps, self.max_tool_calls = max_steps, max_tool_calls
         self.retry_pause = 4.0                              # seconds before retrying after a crashed model server
         self.deadline = deadline                            # absolute time.time() after which the loop stops
-        self.guard = ContextGuard(budget_tokens)
+        self.guard = ContextGuard(budget_tokens, keep_prefix=keep_prefix)
         self.emit = emit or (lambda m: None)
         self._progress = progress
         self.bound = llm.bind_tools(tools)
@@ -71,6 +75,7 @@ class AgentLoop:
         self.turn_start = 0
         self.extensions_left = max(0, int(os.getenv("ATUN_STEP_EXTENSIONS", "2")))     # extra rounds of steps while the task list is open and nothing is failing
         self.todo_text = todo_text                             # the open task list as the model should read it: appended to EVERY request, never stored in the history
+        self.wire = wire
         self.answer_contract = answer_contract                 # the response-shape reminder for an advice/pushback turn (core/contract.py); '' for an ordinary task
         self.todo_view = todo_view                             # the list as the person sees it (with each item's current status), shown whenever it makes the model carry on
         self.pending_work = pending_work                       # the unfinished items of the model's own todo list: it may not stop while some are open
@@ -162,6 +167,8 @@ class AgentLoop:
     def _invoke(self, messages: List[BaseMessage]):
         """One model call. A crashed local runner (Ollama restarts it on the next request) gets one retry after a pause."""
         prepared = self.guard.prepare(messages)
+        if self.wire is not None:                            # before the temporary reminders: a cache breakpoint must sit on what stays
+            prepared = self.wire(prepared)
         note = self.todo_text() if self.todo_text is not None else ""
         if note:                                             # the model's own plan must survive trimming and new requests: it is shown again at the end of every call
             prepared = prepared + [HumanMessage(content="[reminder from atun, not from the user] Your task list right now. The user's newest message always comes first: if it "
@@ -312,6 +319,7 @@ class AgentLoop:
             res.usage["output"] += int(usage.get("output_tokens", 0))
             res.usage["calls"] += 1
             self._notify({"type": "model_end", "step": res.steps, "input": int(usage.get("input_tokens", 0)),
+                          "cached": int((usage.get("input_token_details") or {}).get("cache_read") or 0),
                           "output": int(usage.get("output_tokens", 0)), "seconds": time.time() - t_model})
             text = text_of(ai.content)
             calls = [dict(c) for c in (ai.tool_calls or [])]
@@ -365,7 +373,8 @@ class AgentLoop:
                     open_items = []                          # old items from an earlier request: not this turn's business
                 if res.tool_calls > calls_at_nudge:          # it did real work since the last nudge: that is progress, not a stall, so the allowance starts again
                     nudges = 0
-                promised = bool(res.tool_calls and visible and not visible.endswith("?") and PROMISE.search(visible[-300:]))
+                promised = bool(res.tool_calls and visible and not visible.endswith("?") and PROMISE.search(visible[-300:])
+                                and not WAITS.search(visible[-300:]))
                 if promised and nudges < 3 and total_nudges < 12:                 # "Let me rewrite the document:" and then the turn ended: it said it would act and did not
                     nudges, total_nudges, calls_at_nudge = nudges + 1, total_nudges + 1, res.tool_calls
                     self.emit(f"(keeping it going {nudges}/3: it said what it would do next and did nothing)")
@@ -393,6 +402,8 @@ class AgentLoop:
                 stalled = bool(res.tool_calls) and (promised or (open_items and not visible.endswith("?"))) and (nudges >= 3 or total_nudges >= 12)
                 if len(visible) < 80 and len(kept) > max(80, 2 * len(visible)):
                     text = kept                              # it answered properly, then only said "ok" / nothing after a nudge: keep the answer the user is waiting for
+                elif total_nudges and len(kept) > max(400, 3 * len(visible)):
+                    text = kept + "\n\n" + text             # the full report came first, then a short note after a nudge: the user needs both
                 if stalled:                                  # the nudges are used up and it still did not act: say so, do not present its promise as the answer
                     left = f"{len(open_items)} todo item(s) still open" if open_items else "the step it announced is not done"
                     res.final, res.stop = (text.rstrip() + f"\n\n(stopped: the model kept saying what it would do next without doing it; {left}. "

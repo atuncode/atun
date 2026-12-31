@@ -44,6 +44,7 @@ PROVIDERS: Dict[str, Provider] = {
     "gemini": Provider("gemini", "gemini", ("GEMINI_API_KEY", "GOOGLE_API_KEY")),
     "openai": Provider("openai", "openai", ("OPENAI_API_KEY",)),
     "anthropic": Provider("anthropic", "anthropic", ("ANTHROPIC_API_KEY",)),
+    "deepseek": Provider("deepseek", "deepseek", ("DEEPSEEK_API_KEY",)),
     "atun-model": Provider("atun-model", "atun", ("ATUN_REMOTE_TOKEN",)),            # your own atun server (server/): URL + token, the model runs there
 }
 
@@ -52,6 +53,7 @@ PROVIDERS: Dict[str, Provider] = {
 MODEL_PREFERENCE = {
     "anthropic": ("claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"),
     "openai": ("gpt-5", "gpt-5-mini", "gpt-4.1"),
+    "deepseek": ("deepseek-flash", "deepseek-v4-pro"),
 }
 OPENAI_URL = "https://api.openai.com/v1"
 ANTHROPIC_URL = "https://api.anthropic.com"

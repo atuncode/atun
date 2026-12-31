@@ -1,4 +1,5 @@
 """The docked layout, driven through a real pseudo-terminal and rendered by a terminal emulator (pyte): what the user would SEE."""
+import copy
 import fcntl
 import os
 import pty
@@ -28,6 +29,27 @@ repl(root=Path({proj!r}), mode={mode!r}, llm=ScriptedLLM([call("read_file", path
 """
 
 
+class Screen(pyte.Screen):
+    """pyte has no alternate screen (a full-screen view gives the old screen back when it closes, as every real terminal does): added here."""
+    ALT = 1049
+
+    def set_mode(self, *modes, **kw):
+        if kw.get("private") and self.ALT in modes:
+            self._main = (copy.deepcopy(dict(self.buffer)), copy.copy(self.cursor))
+            self.erase_in_display(2)
+            return
+        super().set_mode(*modes, **kw)
+
+    def reset_mode(self, *modes, **kw):
+        if kw.get("private") and self.ALT in modes:
+            saved, self.cursor = self._main
+            self.buffer.clear()
+            self.buffer.update(saved)
+            self.dirty.update(range(self.lines))
+            return
+        super().reset_mode(*modes, **kw)
+
+
 class Term:
     def __init__(self, tmp_path, ui="dock", mode="manual", live="0", child=None):
         proj = tmp_path / "proj"
@@ -36,7 +58,7 @@ class Term:
         env = {**os.environ, "TERM": "xterm-256color", "ATUN_UI": ui, "ATUN_CONFIG_DIR": str(tmp_path / "cfg"), "ATUN_STATE_DIR": str(tmp_path / "state"),
                "ATUN_HOME": str(tmp_path / "home"), "ATUN_MANAGED_DIR": str(tmp_path / "managed"), "ATUN_WORKSPACE": str(tmp_path / "ws"),
                "ATUN_PROVIDER": "ollama", "ATUN_LIVE_INPUT": live, "ATUN_MODEL": "qwen3:8b", "ATUN_FUN": "false", "PYTHONPATH": str(ROOT)}
-        self.screen = pyte.Screen(W, H)
+        self.screen = Screen(W, H)
         self.stream = pyte.ByteStream(self.screen)
         pid, self.fd = pty.fork()
         if pid == 0:
@@ -324,7 +346,7 @@ def test_the_box_stops_growing_at_ten_rows_and_keeps_the_cursor_visible(term):
     assert "the last row" in L[top + rows] and L[H - 1].strip().startswith("manual")        # the row being typed is in view
     assert term.screen.cursor.y == top + rows
     assert "row 0" not in "\n".join(L[top + 1: top + 1 + rows])                              # the oldest rows scrolled out of the box, not out of the editor
-    term.send("\x15" * 20)                                                                  # Ctrl+U on every row: clear the text
+    term.send("\x03")                                                                       # Ctrl+C: clear the text
     term.pump(0.2)
 
 
@@ -419,3 +441,87 @@ def test_a_slow_command_shows_its_latest_output_next_to_the_spinner_and_stays_ex
         assert "install-step-1" in above and "install-step-2" in above and "install-step-3" in above
     finally:
         t.close()
+
+
+def test_ctrl_u_opens_the_usage_screen_and_closes_it_keeping_what_was_typed(term):
+    start(term)
+    term.send("half a sentence")
+    term.send("\x15")
+    term.settle()
+    assert "DeepSeek usage" in term.text() and "Ctrl+U back" in term.text() and "half a sentence" not in term.text()
+    term.send("\x15")
+    term.settle()
+    assert "DeepSeek usage" not in term.text() and "half a sentence" in term.text()
+    term.send(" goes on")
+    term.settle()
+    assert "half a sentence goes on" in term.text()
+
+
+SLOW = r"""
+import sys, time
+sys.path.insert(0, {root!r})
+from pathlib import Path
+from tests.fakes import ScriptedLLM, call, say
+from atun.ui.repl import repl
+steps = [call("run_shell", command=f"sleep 1; echo result-of-step-{{n}}") for n in range(1, 4)]
+repl(root=Path({proj!r}), mode={mode!r}, llm=ScriptedLLM(steps + [say("ALL DONE, the final report.")]), start_model=False, confirm_dir=True)
+"""
+
+
+@pytest.mark.parametrize("resize", [False, True])
+def test_output_after_the_usage_screen_is_still_shown(tmp_path, resize):
+    term = Term(tmp_path, mode="auto", live="1", child=SLOW)
+    try:
+        start(term)
+        term.send("run the steps\r")
+        assert term.wait_for("[1]")
+        term.send("\x15")
+        assert term.wait_for("Ctrl+U back")
+        if resize:
+            fcntl.ioctl(term.fd, termios.TIOCSWINSZ, struct.pack("HHHH", H + 8, W, 0, 0))
+            term.screen.resize(H + 8, W)
+        term.pump(4.5)                                  # the task goes on and ends while the screen is open
+        term.send("\x15")
+        assert term.wait_for("ALL DONE, the final report."), term.text()
+        assert "[3]" in term.text() and "Finished" in term.text()
+    finally:
+        term.close()
+
+
+ASKS = r"""
+import sys, time
+sys.path.insert(0, {root!r})
+from pathlib import Path
+from tests.fakes import ScriptedLLM, call, say
+from atun.ui.repl import repl
+def ask(messages):
+    time.sleep(3)
+    return call("run_shell", command="touch made-it")
+repl(root=Path({proj!r}), mode={mode!r}, llm=ScriptedLLM([ask, say("ALL DONE, the final report.")]), start_model=False, confirm_dir=True)
+"""
+
+
+@pytest.mark.parametrize("when", ["at the question", "before the question"])
+def test_the_usage_key_never_answers_a_question(tmp_path, when):
+    term = Term(tmp_path, mode="manual", live="1", child=ASKS)
+    try:
+        start(term)
+        term.send("make the file\r")
+        if when == "at the question":
+            assert term.wait_for("allow?")
+        else:
+            assert term.wait_for("working")                          # the question arrives while the usage screen is open
+        term.send("\x15")
+        assert term.wait_for("Ctrl+U back"), term.text()
+        if when == "before the question":
+            assert term.wait_for("● working")                        # the task's progress stays visible there
+        term.pump(3.5)
+        term.send("\x15")
+        assert term.wait_for("allow?"), term.text()
+        term.settle()
+        assert not (tmp_path / "proj" / "made-it").exists()
+        term.send("y\r")
+        assert term.wait_for("ALL DONE, the final report."), term.text()
+        assert (tmp_path / "proj" / "made-it").exists()
+    finally:
+        term.close()

@@ -48,7 +48,7 @@ def is_local_host(url: str) -> bool:
 def _unsafe_ip_reason(ip_text: str) -> Optional[str]:
     """None when this address is fine to connect to, else why not (SSRF: no private/loopback/link-local/metadata)."""
     ip = ipaddress.ip_address(ip_text.split("%")[0])
-    if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified:
+    if not ip.is_global or ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified:
         return f"{ip_text} is not a public address"
     return None
 

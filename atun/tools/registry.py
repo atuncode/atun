@@ -12,6 +12,7 @@ from atun.tools.background import make_background_tools
 from atun.tools.browser import make_browser_tools
 from atun.tools.cloud import make_cloud_tools
 from atun.tools.common import cut as _cut
+from atun.tools.cve import make_cve_tools
 from atun.tools.data import make_data_tools
 from atun.tools.diagrams.tools import make_diagram_tools
 from atun.tools.documents import make_document_tools
@@ -34,7 +35,7 @@ from atun.tools.web import make_web_tools
 ORDER = ["repo_map", "kb", "find_symbol", "glob", "list_dir", "read_file", "search", "edit_file", "replace_lines",
          "multi_edit", "apply_patch", "write_file", "format_code", "diagnose_file", "undo_last_edit", "run_tests", "run_shell", "run_code", "ask_model", "bg_start", "bg_logs", "bg_status", "bg_stop",
          "http_check", "todo_write", "todo_read", "remember", "web", "browse", "browse_save", "browser", "fetch_file", "image_read", "git", "cloud", "doc_read", "doc_write", "sql", "deps", "diagram", "aws_icons",
-         "security_scope", "recon", "exploit", "sast_scan", "secret_scan", "skill_create", "ask_user", "delegate", "skill"]
+         "security_scope", "recon", "exploit", "sast_scan", "secret_scan", "dep_scan", "cve", "skill_create", "ask_user", "delegate", "skill"]
 
 
 def make_tools(sess: Session) -> list:
@@ -42,7 +43,7 @@ def make_tools(sess: Session) -> list:
     by_name = {}
     for group in (make_search_tools(sess, hooked), make_file_tools(sess, hooked), make_shell_tools(sess, hooked),
                   make_background_tools(sess, hooked), make_planning_tools(sess, hooked),
-                  make_script_tools(sess, hooked), make_kb_tools(sess, hooked), make_web_tools(sess, hooked), make_browser_tools(sess, hooked), make_graphical_tools(sess, hooked), make_git_tools(sess, hooked), make_cloud_tools(sess, hooked), make_vision_tools(sess, hooked), make_patch_tools(sess, hooked), make_quality_tools(sess, hooked), make_document_tools(sess, hooked), make_data_tools(sess, hooked), make_diagram_tools(sess, hooked), make_security_tools(sess, hooked), make_skill_tools(sess, hooked)):
+                  make_script_tools(sess, hooked), make_kb_tools(sess, hooked), make_web_tools(sess, hooked), make_browser_tools(sess, hooked), make_graphical_tools(sess, hooked), make_git_tools(sess, hooked), make_cloud_tools(sess, hooked), make_vision_tools(sess, hooked), make_patch_tools(sess, hooked), make_quality_tools(sess, hooked), make_document_tools(sess, hooked), make_data_tools(sess, hooked), make_diagram_tools(sess, hooked), make_security_tools(sess, hooked), make_cve_tools(sess, hooked), make_skill_tools(sess, hooked)):
         for t in group:
             by_name[t.name] = t
     out = [by_name[n] for n in ORDER if n in by_name]
@@ -67,7 +68,8 @@ DEFERRED = {
     "doc_write": "create docx, pdf, xlsx, html and other documents", "sql": "read-only queries on SQLite or CSV files", "deps": "outdated or vulnerable dependencies",
     "diagram": "architecture / dependency / flow diagrams (AWS icons)", "aws_icons": "find official AWS icons", "delegate": "a read-only research sub-agent",
     "security_scope": "authorize a scan target", "recon": "passive network/web scan (nmap, nikto...)", "exploit": "active scan/exploit (needs authorized target)",
-    "sast_scan": "static code security scan", "secret_scan": "find secrets in code/history",
+    "sast_scan": "static code security scan", "secret_scan": "find secrets in code/history", "dep_scan": "dependency CVE scan",
+    "cve": "look up and reproduce CVEs",
     "skill_create": "create a skill (instructions, Python tools, commands)",
 }
 

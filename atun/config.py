@@ -1,5 +1,6 @@
 import json
 import os
+import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -15,8 +16,8 @@ def _bool(name: str, default: bool = False) -> bool:
 
 DEFAULT_MODEL = "hf.co/unsloth/Qwen3-8B-GGUF:Q4_K_M"
 PROVIDER_ALIASES = {"google": "gemini", "claude": "anthropic", "chatgpt": "openai", "gpt": "openai", "atun": "atun-model", "atun_model": "atun-model",
-                    "remote": "atun-model", "atun-mcp": "atun-model", "local": "ollama"}
-CLOUD_DEFAULT_MODELS = {"anthropic": "claude-sonnet-5-5", "openai": "gpt-5"}        # what a cloud provider uses until the user picks another model
+                    "remote": "atun-model", "atun-mcp": "atun-model", "local": "ollama", "deep-seek": "deepseek", "ds": "deepseek"}
+CLOUD_DEFAULT_MODELS = {"anthropic": "claude-sonnet-5-5", "openai": "gpt-5", "deepseek": "deepseek-flash"}        # what a cloud provider uses until the user picks another model
 
 
 def canonical_provider(name: str) -> str:
@@ -170,6 +171,26 @@ class Settings:
 
 def get_settings() -> Settings:
     return Settings()
+
+
+def display_usable(run=None) -> bool:
+    """Linux: can a window really be opened? A server often has DISPLAY set (left over, or another user's screen) that this user may not
+    use. Asked in a child process, which also swallows what the X library prints. True when it cannot be checked."""
+    if os.getenv("WAYLAND_DISPLAY"):
+        return True
+    if not os.getenv("DISPLAY"):
+        return False
+    probe = ("import ctypes, ctypes.util, sys\n"
+             "n = ctypes.util.find_library('X11')\n"
+             "if n:\n"
+             "    x = ctypes.CDLL(n); x.XOpenDisplay.restype = ctypes.c_void_p\n"
+             "    sys.exit(0 if x.XOpenDisplay(None) else 3)\n")
+    try:
+        return (run or subprocess.run)([sys.executable, "-I", "-c", probe], capture_output=True, timeout=5).returncode != 3
+    except subprocess.TimeoutExpired:
+        return False
+    except OSError:
+        return True
 
 
 # ---- filesystem locations (overridable for tests and managed deployments)

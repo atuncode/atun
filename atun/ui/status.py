@@ -39,6 +39,7 @@ class Progress:
     tool_args: Dict = field(default_factory=dict)
     tail: str = ""                          # the latest line of output of the command that is running
     tokens_in: int = 0
+    tokens_cached: int = 0                  # of tokens_in, served from the provider's prompt cache
     tokens_out: int = 0
     model_seconds: float = 0.0
     tool_calls: int = 0
@@ -66,6 +67,7 @@ def apply_event(p: Progress, e: dict) -> None:
         p.phase, p.step = "thinking", e.get("step", p.step + 1)
     elif kind == "model_end":
         p.tokens_in += int(e.get("input", 0))
+        p.tokens_cached += int(e.get("cached", 0))
         p.tokens_out += int(e.get("output", 0))
         p.model_seconds += float(e.get("seconds", 0))
     elif kind == "tool_start":
@@ -81,7 +83,8 @@ def summary(p: Progress, now: Optional[float] = None) -> str:
     secs = (now if now is not None else time.time()) - p.started
     rate = f" · {p.tokens_out / p.model_seconds:.0f} tok/s" if p.model_seconds > 0 and p.tokens_out else ""
     calls = f" · {p.tool_calls} tool call{'s' if p.tool_calls != 1 else ''}" if p.tool_calls else ""
-    return f"{secs:.0f}s · ↑ {p.tokens_in:,} ↓ {p.tokens_out:,} tokens{calls}{rate}"
+    cached = f" ({100 * p.tokens_cached / p.tokens_in:.0f}% cached)" if p.tokens_cached and p.tokens_in else ""
+    return f"{secs:.0f}s · ↑ {p.tokens_in:,}{cached} ↓ {p.tokens_out:,} tokens{calls}{rate}"
 
 
 def render(p: Progress, now: float, frame: int, fun: bool = True, note: str = "") -> str:

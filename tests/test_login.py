@@ -178,7 +178,7 @@ def test_logout_removes_only_that_providers_key_and_goes_back_to_local():
 
 def test_the_login_list_shows_who_is_signed_in(monkeypatch):
     setup_provider.store_key("OPENAI_API_KEY", GPT)
-    assert login.status() == [("anthropic", "Claude", False), ("openai", "ChatGPT", True), ("gemini", "Gemini", False)]
+    assert login.status() == [("anthropic", "Claude", False), ("openai", "ChatGPT", True), ("gemini", "Gemini", False), ("deepseek", "DeepSeek", False)]
     picked = []
     monkeypatch.setattr("atun.llm.setup_provider.run_setup_provider", lambda p, **k: picked.append((p, k.get("force_ask"))) or 0)
     seen = []
@@ -305,3 +305,13 @@ def test_watching_can_be_switched_off_and_never_happens_for_a_scripted_prompt(mo
     monkeypatch.setenv("ATUN_WATCH_CLIPBOARD", "1")
     login.ask_for_key("gemini", answers(GEMINI), lambda s: None, interactive=True, opener=lambda u: True)                                    # a scripted `ask`: no watching
     assert watched == []
+
+
+def test_a_display_this_user_may_not_use_does_not_count(monkeypatch):
+    import subprocess
+
+    from atun.config import display_usable
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    monkeypatch.setenv("DISPLAY", ":0")
+    assert not display_usable(run=lambda a, **k: subprocess.CompletedProcess(a, 3))
+    assert display_usable(run=lambda a, **k: subprocess.CompletedProcess(a, 0))

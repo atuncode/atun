@@ -15,13 +15,17 @@ import time
 import webbrowser
 from typing import Callable, Dict, List, Optional, Tuple
 
+from atun.config import display_usable
+
 # provider -> (what the page is called, the page where a signed-in person creates a key, what a key looks like)
 KEY_PAGES: Dict[str, Tuple[str, str, "re.Pattern[str]"]] = {
     "gemini": ("Google AI Studio", "https://aistudio.google.com/apikey", re.compile(r"^AIza[0-9A-Za-z_\-]{30,}$")),
     "anthropic": ("the Anthropic Console", "https://console.anthropic.com/settings/keys", re.compile(r"^sk-ant-[A-Za-z0-9_\-]{20,}$")),
     "openai": ("the OpenAI Platform", "https://platform.openai.com/api-keys", re.compile(r"^sk-[A-Za-z0-9_\-]{20,}$")),
+    "deepseek": ("the DeepSeek Platform", "https://platform.deepseek.com/api_keys", re.compile(r"^sk-[A-Za-z0-9]{20,}$")),
 }
-LABELS = {"gemini": "Gemini", "anthropic": "Claude", "openai": "ChatGPT"}
+LABELS = {"gemini": "Gemini", "anthropic": "Claude", "openai": "ChatGPT", "deepseek": "DeepSeek"}
+PASTE_ONLY = {"deepseek"}
 CLIPBOARD_TOOLS = (["wl-paste", "-n"], ["xclip", "-selection", "clipboard", "-o"], ["xsel", "-ob"], ["pbpaste"],
                    ["powershell", "-NoProfile", "-Command", "Get-Clipboard"])
 
@@ -47,6 +51,8 @@ def can_open_browser(env: Optional[dict] = None, platform: str = "", tty: Option
         return False
     if plat in ("darwin", "win32") or (is_wsl() if wsl is None else wsl):
         return True
+    if env is None:                                                         # the real environment: DISPLAY alone proves nothing on a server
+        return display_usable()
     return bool(e.get("DISPLAY") or e.get("WAYLAND_DISPLAY"))               # SSH without a display: nothing to open it on
 
 
@@ -157,12 +163,21 @@ def ask_for_key(provider: str, ask: Callable[[str], str] = getpass.getpass, say:
     clip = clip or clipboard_text
     page, url = (KEY_PAGES[provider][0], KEY_PAGES[provider][1]) if provider in KEY_PAGES else ("the provider's site", "")
     label = LABELS.get(provider, provider)
+    if provider in PASTE_ONLY:                                     # no browser, no clipboard watching: the address, then the prompt
+        if url:
+            say(f"  Create an API key at {hyperlink(url)} and paste it here.")
+        try:
+            return (ask(f"Paste your {label} API key (input is hidden, Enter cancels): ") or "").strip()
+        except (EOFError, KeyboardInterrupt):
+            say("")
+            return ""
     if interactive and url:
-        if can_open_browser() and opener(url):
+        opened = can_open_browser() and opener(url)
+        if opened:
             say(f"  Opened {page} in your default browser: sign in, create an API key (name it \"atun\"), and copy it.   ({hyperlink(url)})")
         else:
             say(f"  Could not open a browser from here. Open this page yourself (on any device), sign in and create a key:\n    {hyperlink(url)}")
-        if str(os.environ.get("ATUN_WATCH_CLIPBOARD", "1")).lower() not in ("0", "false", "no", "off") and ask is getpass.getpass:
+        if opened and str(os.environ.get("ATUN_WATCH_CLIPBOARD", "1")).lower() not in ("0", "false", "no", "off") and ask is getpass.getpass:
             got = watch_clipboard(provider, clip)
             if got:
                 return got
@@ -198,7 +213,7 @@ def status() -> List[Tuple[str, str, bool]]:
     from atun.config import get_api_key
     from atun.llm import chatgpt
     from atun.llm.providers import get_provider
-    return [(p, LABELS[p], bool(get_api_key(*get_provider(p).key_envs)) or (p == "openai" and chatgpt.signed_in())) for p in ("anthropic", "openai", "gemini")]
+    return [(p, LABELS[p], bool(get_api_key(*get_provider(p).key_envs)) or (p == "openai" and chatgpt.signed_in())) for p in ("anthropic", "openai", "gemini", "deepseek")]
 
 
 def has_login(provider: str) -> bool:

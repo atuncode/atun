@@ -17,6 +17,7 @@ from langchain_core.tools import tool
 from atun.runtime import deps
 from atun.runtime.session import Session
 from atun.tools.common import cut as _cut
+from atun.tools.netguard import CHROMIUM_ARGS, GuardProxy
 from atun.tools.web import UNTRUSTED, _Text, check_url, html_to_text, scrub
 
 TIMEOUT_S, MAX_REQUESTS, MAX_ITEMS, MAX_HTML = 25, 300, 200, 2_000_000
@@ -87,9 +88,11 @@ class PlaywrightDriver:
             return route.continue_()
 
         with sync_playwright() as pw:
+            guard = GuardProxy(self.check, on_block=out.blocked.append)          # redirects never reach `gate`: the proxy judges them
             try:
-                browser = pw.chromium.launch(headless=True)
+                browser = pw.chromium.launch(headless=True, proxy={"server": guard.server}, args=CHROMIUM_ARGS)
             except PWError as e:
+                guard.close()
                 raise RuntimeError(INSTALL_HINT + " (" + str(e).splitlines()[0][:120] + ")") from None
             try:
                 ctx = browser.new_context(user_agent=BROWSER_UA, accept_downloads=False, service_workers="block",
@@ -135,6 +138,7 @@ class PlaywrightDriver:
                     out.data = page.pdf(format="A4", print_background=True)
             finally:
                 browser.close()
+                guard.close()
         return out
 
 

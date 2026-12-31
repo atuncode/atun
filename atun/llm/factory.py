@@ -5,6 +5,7 @@ gemini  -> a RoutedChat over a POOL of Gemini models, each with its own quota (d
            each), paced and counted, with the local model as the last-resort fallback.
 openai  -> ChatGPT (api.openai.com) or any OpenAI-compatible server (LM Studio, llama.cpp, vLLM).
 anthropic -> Claude (api.anthropic.com).
+deepseek -> DeepSeek (api.deepseek.com), see llm/deepseek.py.
 atun-model -> the model on your own atun server (server/): `<url>/ollama` with `Authorization: Bearer <token>`."""
 import os
 from typing import Optional
@@ -34,7 +35,7 @@ def reply_cap() -> int:
     """The most tokens one reply of the ACTIVE model may have; 0 = none (your atun server). The loop uses it to tell a reply that was cut off from one that finished."""
     s = get_settings()
     kind = get_provider(s.provider).kind
-    if kind == "anthropic":
+    if kind in ("anthropic", "deepseek"):
         return s.max_tokens or CLOUD_REPLY_CAP
     if kind == "openai":
         return s.max_tokens or 0                    # the API's own limit for the model: only a "length" finish reason says a reply was cut
@@ -81,17 +82,31 @@ def is_openai_cloud(url: str = "") -> bool:
 def per_call_limit(max_tokens: int) -> dict:
     """The keyword that caps ONE reply for the active provider (a focused sub-call): the names differ and an unknown one is an API error."""
     kind = get_provider(get_settings().provider).kind
-    if kind == "anthropic":
+    if kind in ("anthropic", "deepseek"):
         return {"max_tokens": max_tokens}
     if kind == "openai":
         return {}                                   # newer OpenAI models take max_completion_tokens, local servers max_tokens: not worth guessing, the default is generous
     return {"num_predict": max_tokens}
 
 
+def cheap_prefix() -> bool:
+    """The provider bills a repeated prompt prefix at a small fraction (DeepSeek: 1/50; Claude, with the breakpoints of claude_cache: about 1/20),
+    so keeping history unchanged costs less than shortening it. ATUN_KEEP_PREFIX=0 turns it off."""
+    return get_provider(get_settings().provider).kind in ("deepseek", "anthropic") and os.getenv("ATUN_KEEP_PREFIX", "1") != "0"
+
+
+def wire_format():
+    """What the ACTIVE provider needs done to the history right before it is sent (None: nothing)."""
+    if get_provider(get_settings().provider).kind == "anthropic":
+        from atun.llm.claude_cache import for_claude
+        return for_claude
+    return None
+
+
 def is_cloud_api() -> bool:
-    """A provider that bills per request and has no model to pre-load (Claude, ChatGPT, Gemini)."""
+    """A provider that bills per request and has no model to pre-load (Claude, ChatGPT, DeepSeek, Gemini)."""
     kind = get_provider(get_settings().provider).kind
-    return kind in ("anthropic", "gemini") or (kind == "openai" and is_openai_cloud())
+    return kind in ("anthropic", "gemini", "deepseek") or (kind == "openai" and is_openai_cloud())
 
 
 def gemini_models() -> list:
@@ -158,10 +173,16 @@ def get_llm(caller: str = ""):
             return ChatOpenAI(model=s.model, base_url=url, api_key=key, timeout=s.llm_timeout, max_retries=2, stream_usage=True,
                               **({"max_tokens": s.max_tokens} if s.max_tokens else {}))       # no temperature: current OpenAI models only accept their default
         return ChatOpenAI(model=s.model, base_url=url, api_key=key or "none", temperature=s.temperature, timeout=s.llm_timeout, max_retries=2, stream_usage=True)
+    if provider.kind == "deepseek":
+        from atun.llm.deepseek import deepseek_llm
+        key = get_api_key(*provider.key_envs)
+        if not key:
+            raise LLMConfigError("no DeepSeek API key: run `atun setup-provider deepseek` (or set DEEPSEEK_API_KEY)")
+        return deepseek_llm(s.model, key, s.think, s.max_tokens or CLOUD_REPLY_CAP, s.temperature, s.llm_timeout)
     if provider.kind == "anthropic":
         from langchain_anthropic import ChatAnthropic
         key = get_api_key(*provider.key_envs)
         if not key:
             raise LLMConfigError("no Anthropic API key: run `atun setup-provider claude` (or set ANTHROPIC_API_KEY)")
         return ChatAnthropic(model=s.model, api_key=key, max_tokens=s.max_tokens or CLOUD_REPLY_CAP, timeout=s.llm_timeout, max_retries=2)     # default sampling: newer Claude models restrict it
-    raise LLMConfigError(f"provider '{provider.name}' is not wired yet (ollama, gemini, openai, anthropic and atun-model are)")
+    raise LLMConfigError(f"provider '{provider.name}' is not wired yet (ollama, gemini, openai, anthropic, deepseek and atun-model are)")

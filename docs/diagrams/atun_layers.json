@@ -1,0 +1,145 @@
+{
+ "title": "atun \u2014 layered architecture",
+ "groups": [
+  {
+   "id": "ui",
+   "label": "Interface",
+   "style": "generic"
+  },
+  {
+   "id": "core",
+   "label": "Agent core",
+   "style": "generic"
+  },
+  {
+   "id": "tools",
+   "label": "Tools",
+   "style": "generic"
+  },
+  {
+   "id": "sec",
+   "label": "Security gate",
+   "style": "generic"
+  },
+  {
+   "id": "llm",
+   "label": "LLM layer",
+   "style": "generic"
+  },
+  {
+   "id": "prov",
+   "label": "Providers",
+   "style": "generic"
+  }
+ ],
+ "nodes": [
+  {
+   "id": "cli",
+   "label": "CLI / REPL",
+   "sublabel": "atun \u00b7 atun ask \u00b7 atun serve",
+   "icon": "terminal",
+   "group": "ui",
+   "col": 0
+  },
+  {
+   "id": "agent",
+   "label": "Agent loop",
+   "sublabel": "plan \u2192 generate \u2192 test \u2192 reflect",
+   "icon": "gear",
+   "group": "core",
+   "col": 1
+  },
+  {
+   "id": "tools",
+   "label": "Tool dispatch",
+   "sublabel": "files, shell, web, docs",
+   "icon": "code",
+   "group": "tools",
+   "col": 2
+  },
+  {
+   "id": "gate",
+   "label": "Permission gate",
+   "sublabel": "policy, jail, audit",
+   "icon": "lock",
+   "group": "sec",
+   "col": 3
+  },
+  {
+   "id": "factory",
+   "label": "Provider factory",
+   "sublabel": "one interface",
+   "icon": "api",
+   "group": "llm",
+   "col": 4
+  },
+  {
+   "id": "ollama",
+   "label": "Ollama",
+   "sublabel": "local, GPU-aware",
+   "icon": "server",
+   "group": "prov",
+   "col": 5
+  },
+  {
+   "id": "cloud",
+   "label": "Claude \u00b7 ChatGPT \u00b7 Gemini \u00b7 DeepSeek",
+   "sublabel": "cloud APIs",
+   "icon": "cloud",
+   "group": "prov",
+   "col": 5
+  },
+  {
+   "id": "remote",
+   "label": "atun server",
+   "sublabel": "MCP + tokens",
+   "icon": "globe",
+   "group": "prov",
+   "col": 5
+  }
+ ],
+ "edges": [
+  {
+   "from": "cli",
+   "to": "agent",
+   "label": "session",
+   "step": 1
+  },
+  {
+   "from": "agent",
+   "to": "tools",
+   "label": "tool call",
+   "step": 2
+  },
+  {
+   "from": "tools",
+   "to": "gate",
+   "label": "authorize",
+   "step": 3
+  },
+  {
+   "from": "gate",
+   "to": "factory",
+   "label": "approved",
+   "step": 4
+  },
+  {
+   "from": "factory",
+   "to": "ollama",
+   "label": "local",
+   "step": 5
+  },
+  {
+   "from": "factory",
+   "to": "cloud",
+   "label": "cloud",
+   "step": 5
+  },
+  {
+   "from": "factory",
+   "to": "remote",
+   "label": "remote",
+   "step": 5
+  }
+ ]
+}

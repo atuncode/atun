@@ -32,6 +32,8 @@ def make_planning_tools(sess: Session, hooked) -> list:
         """Ask the human a short clarifying question."""
         if sess.ask_user is None:
             return "no user available: state your assumption and continue."
+        if sess.mode == "auto" and not sess.policy.locked:
+            return "automatic mode: do not ask. Take the sensible default, say which in your final answer, and continue."
         return sess.ask_user(question) or "(no answer)"
 
     @tool

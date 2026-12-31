@@ -41,6 +41,7 @@ atun runs on any of these; the agent, tools, safety rules and documents are the 
 | **Claude** (Anthropic) | `atun setup-provider claude` | `claude-sonnet-5-5` (default), `claude-opus-5-5`, `claude-haiku-5-5` | yes |
 | **ChatGPT** (OpenAI) | `atun setup-provider openai` | `gpt-5` (default), `gpt-5-mini`, `gpt-4.1`, any id your account can use | yes |
 | **Gemini** (Google) | `atun setup-provider gemini` | a pool of Flash-Lite models (free tier, paced and with local fallback) | yes |
+| **DeepSeek** | `atun setup-provider deepseek` | `deepseek-flash` (default), `deepseek-v4-pro`; thinking off unless `ATUN_THINK=1` | `deepseek-flash` only |
 | **Your atun server** | `atun setup-provider atun-model --url https://your-server` | what the server runs | yes |
 
 In the terminal, **`/model`** lists every option (local models, Claude, ChatGPT, Gemini, your server) with where it runs and its limits; pick one by number or name
@@ -48,6 +49,8 @@ In the terminal, **`/model`** lists every option (local models, Claude, ChatGPT,
 The startup menu offers the same choice. Each provider remembers its own model, so going back to local finds your local model again. `ATUN_PROVIDER` and
 `ATUN_MODEL` in the environment or `.env` do the same without the menu (`.env.example` lists them). For ChatGPT, `OPENAI_BASE_URL` points at `api.openai.com` or at a
 local OpenAI-compatible server (LM Studio, llama.cpp, vLLM), which needs no key.
+
+DeepSeek processes and stores data in China, and its privacy policy allows training on your input (opt out by writing to privacy@deepseek.com): do not send it private or client code unless that is acceptable.
 
 Claude, ChatGPT and Gemini send your prompts **and the file contents the agent reads** to the provider, and Claude and ChatGPT bill your account; use a local model or your own
 server for private code. `atun doctor` checks the key of the provider in use, and a rejected key, an unknown model or a rate limit comes back with what to do about it.
@@ -71,7 +74,7 @@ Read-only inspection (`aws ec2 describe-*`, `ecs list-*`, `git status`, `terrafo
 Recommended models (all local): `qwen3:14b`, `qwen3-coder:30b` (set `ATUN_MODEL`); the 8B default works but is weaker at tool use.
 
 ## The terminal layout
-On a real terminal atun fills the window like Claude Code: the conversation scrolls in the upper area (the terminal's own scrollback still works) and the input stays in a box at the bottom, with a footer showing the mode, the model and the folder, plus key hints (`Shift+Tab` mode, `Ctrl+D` exit). Messages you send stay in the conversation as `❯ ...`, and the box follows a window resize. It is turned on only when stdin and stdout are terminals (at least 14 rows, not `TERM=dumb`, not Windows); everywhere else, and with `ATUN_UI=classic`, you get the plain inline prompt. The terminal is always restored on exit.
+On a real terminal atun fills the window like Claude Code: the conversation scrolls in the upper area (the terminal's own scrollback still works) and the input stays in a box at the bottom, with a footer showing the mode, the model and the folder, plus key hints (`Shift+Tab` mode, `Ctrl+D` exit). Messages you send stay in the conversation as `❯ ...`, and the box follows a window resize. `Ctrl+O` shows the last steps' output; `Ctrl+U` (or `/usage`) opens DeepSeek usage and balance, `Ctrl+U` again closes it. It is turned on only when stdin and stdout are terminals (at least 14 rows, not `TERM=dumb`, not Windows); everywhere else, and with `ATUN_UI=classic`, you get the plain inline prompt. The terminal is always restored on exit.
 
 ## Working while the agent works
 In a real terminal the input box **stays usable while a task runs**; you never have to wait for it:
@@ -115,6 +118,11 @@ When a tool crashes, the model receives the Python error with where it happened 
 
 ## Local models: NVIDIA and AMD
 `atun` detects the GPU. On **NVIDIA** it runs Ollama on CUDA with `qwen3-coder:30b` and a context sized to the VRAM (64K on a 32 GB card): `atun setup-model --pull`, then `atun`. On the **AMD iGPU** nothing changes (Vulkan, 16K, your saved model). Details, VRAM table and systemd settings: `docs/md/GPU.md`.
+
+## Security testing and CVEs
+`recon` (nmap, nikto, nuclei, gobuster, ffuf, whatweb, zap-baseline, testssl) scans a target you typed in your request; `exploit` (sqlmap, zap-active, nmap vuln scripts, nuclei) needs an authorized target. Only a fixed list of scanner flags is accepted. `sast_scan`, `secret_scan` and `dep_scan` (trivy, osv-scanner) read the project.
+`cve` looks up CVE/GHSA ids (CVE Program, NVD, OSV, CISA KEV), pulls ids out of pages and scanner output, checks lock files and tracebacks, and reproduces a flaw in Docker (`repro/<id>/`): no network while the trigger runs, and it counts as reproduced only if the fixed version does not fail the same way. Audit and trace send package names and versions to api.osv.dev.
+In `auto` mode none of this asks: a target you named (or confirmed before) is authorized, any other is skipped and reported. In other modes authorizing a new target asks you.
 
 ## Browser scraping and designed documents
 `./install.sh --browser` adds Playwright + Chromium (`atun doctor` checks it). Three tools, all loaded on demand:

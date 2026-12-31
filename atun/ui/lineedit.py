@@ -2,7 +2,7 @@
 word movement, bracketed paste, tab completion. Pure logic (no terminal I/O) so it can be tested; `Dock` does the drawing.
 
 Keys:  Enter send · Alt+Enter / Ctrl+J / `\\`+Enter new line · ←→↑↓ move (↑↓ browse history from the first/last row) · Home/End or Ctrl+A/E
-line start/end · Alt+←/→ or Alt+B/F word · Backspace/Delete · Ctrl+W word back · Ctrl+K to end of line · Ctrl+U to start of line ·
+line start/end · Alt+←/→ or Alt+B/F word · Backspace/Delete · Ctrl+W word back · Ctrl+K to end of line · Ctrl+U usage screen ·
 Tab complete · Ctrl+C clears (twice on an empty box exits) · Ctrl+D delete / exit on an empty box · Shift+Tab, Alt+M mode · Ctrl+O expand steps."""
 import codecs
 import re
@@ -64,7 +64,7 @@ class KeyParser:
     TILDE = {"1": "home", "7": "home", "4": "end", "8": "end", "3": "delete", "5": "pgup", "6": "pgdn"}
     CTRL = {"\r": "enter", "\n": "newline", "\x7f": "backspace", "\x08": "backspace", "\t": "tab", "\x01": "home", "\x02": "left", "\x03": "ctrl-c",
             "\x04": "ctrl-d", "\x05": "end", "\x06": "right", "\x0b": "kill-eol", "\x0c": "redraw", "\x0e": "down-hist", "\x0f": "ctrl-o",
-            "\x10": "up-hist", "\x15": "kill-bol", "\x17": "kill-word"}
+            "\x10": "up-hist", "\x15": "ctrl-u", "\x17": "kill-word"}
     ALT = {"b": "word-left", "f": "word-right", "m": "alt-m", "d": "delete-word", "\r": "newline", "\n": "newline", "\x7f": "kill-word",
            "\x08": "kill-word", "\t": "alt-tab"}
 
@@ -99,6 +99,8 @@ class KeyParser:
                     i += m.end()
                     if params == "200" and final == "~":
                         self.paste = []
+                    elif (params, final) in (("27;5;9", "~"), ("9;5", "u")):       # Ctrl+Tab, from the terminals that send it at all
+                        out.append(("key", "shift-tab"))
                     elif final == "~":
                         key = self.TILDE.get(params.split(";")[0])
                         if key:
@@ -137,7 +139,8 @@ WORD = re.compile(r"\w")
 
 class Editor:
     """The text being typed and everything that edits it. `apply(event)` returns None, or what to do: 'submit', 'eof', 'interrupt',
-    'cycle' (Shift+Tab / Alt+M), 'expand' (Ctrl+O)."""
+    'cycle' (Shift+Tab / Alt+M), 'expand' (Ctrl+O),
+    'usage' (Ctrl+U)."""
 
     def __init__(self, history: Optional[List[str]] = None, text: str = "",
                  complete: Optional[Callable[[str, int, str], Optional[str]]] = None) -> None:
@@ -280,9 +283,8 @@ class Editor:
         elif k == "kill-eol":
             e = self._line_end()
             self.text = self.text[:self.cur] + (self.text[e + 1:] if e == self.cur and e < len(self.text) else self.text[e:])
-        elif k == "kill-bol":
-            s = self._line_start()
-            self.text, self.cur = self.text[:s] + self.text[self.cur:], s
+        elif k == "ctrl-u":
+            return "usage"
         elif k == "kill-word":
             s = self._word_left()
             self.text, self.cur = self.text[:s] + self.text[self.cur:], s

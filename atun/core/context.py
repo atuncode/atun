@@ -83,7 +83,8 @@ def keep_request(messages: List[BaseMessage], cap: int) -> List[BaseMessage]:
 
 
 class ContextGuard:
-    def __init__(self, budget_tokens: int, max_result_chars: int = 6000):
+    def __init__(self, budget_tokens: int, max_result_chars: int = 6000, keep_prefix: bool = False):
+        self.keep_prefix = keep_prefix                 # the provider bills a repeated prefix at a fraction: do not rewrite old messages while they fit
         self.budget = budget_tokens
         self.max_result = max_result_chars
 
@@ -91,12 +92,13 @@ class ContextGuard:
         msgs = repair_tool_pairs(list(messages))
         msgs = [ToolMessage(content=cap_result(text_of(m.content), self.max_result), tool_call_id=m.tool_call_id,
                             name=m.name) if isinstance(m, ToolMessage) else m for m in msgs]
-        msgs = [slim_call(m) if isinstance(m, AIMessage) and i < len(msgs) - RECENT else m for i, m in enumerate(msgs)]
-        last_human = max((i for i, m in enumerate(msgs) if isinstance(m, HumanMessage)), default=-1)
-        msgs = [ToolMessage(content=cap_result(text_of(m.content), OLD_RESULT), tool_call_id=m.tool_call_id, name=m.name)
-                if isinstance(m, ToolMessage) and i < last_human and len(text_of(m.content)) > OLD_RESULT * 1.3 else m
-                for i, m in enumerate(msgs)]
         limit = int(self.budget * 0.8)                 # leave room for the answer and tool schemas
+        if not (self.keep_prefix and estimate_tokens(msgs) <= limit):
+            msgs = [slim_call(m) if isinstance(m, AIMessage) and i < len(msgs) - RECENT else m for i, m in enumerate(msgs)]
+            last_human = max((i for i, m in enumerate(msgs) if isinstance(m, HumanMessage)), default=-1)
+            msgs = [ToolMessage(content=cap_result(text_of(m.content), OLD_RESULT), tool_call_id=m.tool_call_id, name=m.name)
+                    if isinstance(m, ToolMessage) and i < last_human and len(text_of(m.content)) > OLD_RESULT * 1.3 else m
+                    for i, m in enumerate(msgs)]
         if estimate_tokens(msgs) > limit:
             for i, m in enumerate(msgs):               # stub oldest tool results first, keep the last few intact
                 if estimate_tokens(msgs) <= limit:

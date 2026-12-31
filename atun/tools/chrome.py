@@ -14,7 +14,9 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
+from atun.config import display_usable
 from atun.tools.browser import BROWSER_UA, INSTALL_HINT, MAX_ITEMS
+from atun.tools.netguard import CHROMIUM_ARGS, GuardProxy
 from atun.tools.web import check_url, is_local_host
 
 MAX_DOWNLOAD = 25_000_000
@@ -191,7 +193,7 @@ def ensure_chrome(port: int = 9222) -> str:
 def want_visible() -> bool:
     if os.environ.get("ATUN_BROWSER_HEADLESS"):
         return False
-    return sys.platform != "linux" or bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+    return sys.platform != "linux" or display_usable()
 
 
 class BrowserSession:
@@ -210,6 +212,8 @@ class BrowserSession:
         self._mine: List[Any] = []                                      # tabs atun opened (closed on exit; the user's own tabs are never touched)
         self._verdicts: Dict[str, Optional[str]] = {}
         self.blocked: List[str] = []
+        self._guard: Optional[GuardProxy] = None
+        self._violation = ""                                # a redirect reached somewhere it must not: the page is discarded
         atexit.register(self.close)
 
     # -- everything below runs on the worker thread
@@ -229,14 +233,19 @@ class BrowserSession:
         if cdp.lower() in ("auto", "1", "true", "yes", "on"):
             cdp = ensure_chrome(int(os.environ.get("ATUN_BROWSER_CDP_PORT", "9222")))
         self._attached = bool(cdp)
+        proxy = None
+        args = ["--window-size=1280,900", *CHROMIUM_ARGS]
+        if not cdp:                                                     # our own Chromium: every connection goes through the guard
+            self._guard = GuardProxy(self.check, lambda: self.local, self.blocked.append)
+            proxy = {"server": self._guard.server}
         try:
             if cdp:                                                     # opt-in: drive the user's own, already signed-in Chrome (start it with --remote-debugging-port=9222)
                 self._browser = self._pw.chromium.connect_over_cdp(cdp)
                 ctx = self._browser.contexts[0] if self._browser.contexts else self._browser.new_context()
             elif prof:                                                  # opt-in: logins and consent choices survive between sessions
-                ctx = self._pw.chromium.launch_persistent_context(str(prof), headless=not self.visible, args=["--window-size=1280,900"], **opts)
+                ctx = self._pw.chromium.launch_persistent_context(str(prof), headless=not self.visible, args=args, proxy=proxy, **opts)
             else:
-                self._browser = self._pw.chromium.launch(headless=not self.visible, args=["--window-size=1280,900"])
+                self._browser = self._pw.chromium.launch(headless=not self.visible, args=args, proxy=proxy)
                 ctx = self._browser.new_context(**opts)
         except Exception as e:
             self._pw.stop()
@@ -246,6 +255,7 @@ class BrowserSession:
                                    f"then retry, or unset ATUN_BROWSER_CDP. ({str(e).splitlines()[0][:100]})") from None
             raise RuntimeError(INSTALL_HINT + " (" + str(e).splitlines()[0][:120] + ")") from None
         ctx.route("**/*", self._gate)
+        ctx.on("request", self._watch_redirect)
         ctx.add_init_script(CURSOR_JS)                                  # a visible pointer: Chromium does not draw Playwright's virtual mouse
         ctx.set_default_timeout(20000)
         self._ctx = ctx
@@ -272,7 +282,10 @@ class BrowserSession:
         if u.startswith(("data:", "blob:", "about:")):
             return route.continue_()
         host = urllib.parse.urlparse(u).hostname or ""
-        if self.local and is_local_host(u):                 # a local page loading from localhost; a public page never gets to
+        from_local, main = self._requester(route.request)
+        if self.local and main and (not from_local or (route.request.is_navigation_request() and not is_local_host(u))):
+            self.local = False                              # the tab left this machine (a link, a script): localhost closes
+        if self.local and from_local and is_local_host(u):  # a local page loading from localhost; a public page never gets to
             return route.continue_()
         if host not in self._verdicts:
             self._verdicts[host] = self.check(u)
@@ -280,6 +293,29 @@ class BrowserSession:
             self.blocked.append(f"{u[:100]} ({self._verdicts[host]})")
             return route.abort()
         return route.continue_()
+
+    def _requester(self, request) -> tuple:
+        """(is the asking frame on this machine or still blank, is it the tab's main frame)."""
+        try:
+            frame = request.frame
+            url = frame.url
+            return url in ("", "about:blank") or is_local_host(url), frame.parent_frame is None
+        except Exception:
+            return False, False
+
+    def _watch_redirect(self, request) -> None:
+        """Routing never sees a redirect's target. The guard blocks those in our own Chromium; in an attached Chrome (no guard) the
+        request has already left, so the best that can be done is to never show what came back."""
+        before = request.redirected_from
+        if before is None:
+            return
+        if is_local_host(request.url):
+            bad = None if (self.local and is_local_host(before.url)) else "a redirect from another site to this machine"
+        else:
+            bad = self.check(request.url)
+        if bad:
+            self._violation = f"{request.url[:100]} ({bad})"
+            self.blocked.append(self._violation)
 
     def _settle(self, page) -> None:
         try:
@@ -290,7 +326,22 @@ class BrowserSession:
 
     def _do(self, fn: Callable[[Any], Any]) -> Any:
         assert self._ex is not None, "browser session is closed"
-        return self._ex.submit(lambda: fn(self._start())).result(timeout=90)
+        def run():
+            page = self._start()
+            self._violation = ""
+            try:
+                result = fn(page)
+            except Exception:
+                if not self._violation:
+                    raise
+            if self._violation:
+                try:
+                    self._page.goto("about:blank")
+                except Exception:
+                    pass
+                raise ValueError(f"refused: {self._violation}")
+            return result
+        return self._ex.submit(run).result(timeout=90)
 
     # -- the actions
     def accept_cookies(self, page: Any = None) -> str:
@@ -637,6 +688,8 @@ class BrowserSession:
         except Exception:
             pass
         ex.shutdown(wait=False)
-        self._page = self._browser = self._pw = self._ctx = None
+        if self._guard is not None:
+            self._guard.close()
+        self._page = self._browser = self._pw = self._ctx = self._guard = None
 
 

@@ -79,9 +79,23 @@ def welcome(root: Path, mode: str, provider: str, model_line: str, tool_count: i
     art = ["  " + l for l in tuna_lines(color=True)]
     head = "  " + bold(blue("atun")) + dim(" · ") + bold(greeting(now)) + "  " + quip
     sub = "  " + dim(f"atun {__version__} · {tool_count} tools" if tool_count else f"atun {__version__}")
-    facts = dim("  ") + green(provider) + dim(" · ") + model_line + dim(" · ") + mode + dim(" · ") + home_short(root)
-    hint = dim("  /help  ·  /model  ·  /quota  ·  /fix  ·  /exit    (ask me anything in plain language)")
-    return "\n" + "\n".join(art) + "\n\n" + head + "\n" + sub + "\n" + facts + "\n" + hint + "\n"
+    facts = ("  " + dim("model  ") + bold(model_line) + dim("  (" + provider + ")" if provider not in model_line.lower() else "") + "\n"
+             "  " + dim("mode   ") + green(mode) + dim(" · ") + home_short(root))
+    return "\n" + "\n".join(art) + "\n\n" + head + "\n" + sub + "\n" + facts + "\n\n" + key_guide(provider) + "\n"
+
+
+def key_guide(provider: str) -> str:
+    """The keys and commands people reach for most, in three aligned columns that fit 80: keys, screen, commands."""
+    fourth = ("Ctrl+U", "usage") if provider == "deepseek" else ("Ctrl+A/E", "line ends")
+    rows = ((("Shift+Tab", "change mode"), ("Ctrl+O", "step details"), ("/help", "all commands")),
+            (("Alt+Enter", "new line"), fourth, ("/model", "switch model")),
+            (("Ctrl+C", "clear · stop"), ("↑ ↓", "history"), ("/fix", "fix tests")),
+            (("Ctrl+D", "exit"), ("Tab", "complete"), ("/quota", "API limits")))
+    lines = []
+    for row in rows:
+        cells = [cyan(f"{key:<10}") + dim(f"{what:<14}") for key, what in row]
+        lines.append("  " + "  ".join(cells).rstrip())
+    return "\n".join(lines) + "\n" + dim("  or just ask me anything in plain language")
 
 
 def logo_svg(width: int = 900) -> str:

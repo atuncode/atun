@@ -164,10 +164,11 @@ class Dock:
         from atun.ui.lineedit import Editor, KeyParser
         fd = sys.stdin.fileno()
         saved = termios.tcgetattr(fd)
-        if self._winch:
-            self._relayout()
+        resized = self._winch                                     # changed while no box was being edited: the cursor is at the conversation's end
         pos = cursor_pos(self.out)                                # where the conversation ends: output continues there afterwards
         self._resume = pos if pos else (max(self.h - self.dock_h, 1), 1)
+        if resized:
+            self._relayout(self._resume if pos else None)
         ed = Editor(self.history, text=paste.PENDING.pop("text", ""), complete=paste.complete)
         paste.clear_prefill_hook()                                # the box has the text now: a leftover readline hook must not push it into some later question
         ed.stop_word = self.stop_word
@@ -187,12 +188,13 @@ class Dock:
         self._prompt = prompt
         last_poll = last_tick = time.time()
         last_footer = self._footer()
+        cursor_row = 0                                            # the cursor's text row inside the box, as last drawn
         try:
-            self._draw(ed, prompt)
+            cursor_row = self._draw(ed, prompt)
             while True:
                 if self._winch:
-                    self._relayout()
-                    self._draw(ed, prompt)
+                    self._relayout(self._end_after_resize(cursor_row))
+                    cursor_row = self._draw(ed, prompt)
                 ready, _, _ = select.select([fd], [], [], 0.1)
                 if ready:
                     data = os.read(fd, 4096)
@@ -212,7 +214,7 @@ class Dock:
                         foot = self._footer()
                         if foot != last_footer:
                             last_footer = foot
-                            self._draw(ed, prompt)
+                            cursor_row = self._draw(ed, prompt)
                     if not events:
                         continue
                 action = None
@@ -226,10 +228,12 @@ class Dock:
                     raise EOFError
                 if action == "interrupt":
                     raise KeyboardInterrupt
-                if action in ("cycle", "expand"):
-                    return (paste.CYCLE_KEY if action == "cycle" else paste.EXPAND_KEY) + ed.text
-                self._draw(ed, prompt)
+                if action in ("cycle", "expand", "usage"):
+                    return {"cycle": paste.CYCLE_KEY, "expand": paste.EXPAND_KEY, "usage": paste.USAGE_KEY}[action] + ed.text
+                cursor_row = self._draw(ed, prompt)
         finally:
+            if self._winch and self.active:                       # resized just as the box hands over to output: adjust first, or it is written
+                self._relayout(self._end_after_resize(cursor_row))   # where the old size put it, over what is already there
             self._typing = self._editing = False
             termios.tcsetattr(fd, termios.TCSADRAIN, saved)
             self._w("\x1b[?2004l")
@@ -237,7 +241,7 @@ class Dock:
             self._paint(typing=False)                             # the empty box while the agent works
             self._w(f"\x1b[{self._resume[0]};{self._resume[1]}H")   # output continues under the conversation
 
-    def _draw(self, ed: Any, prompt: str) -> None:
+    def _draw(self, ed: Any, prompt: str) -> int:
         from atun.ui.lineedit import locate, wrap
         ed.width = self.w
         rows = wrap(ed.text, self.w)
@@ -256,6 +260,7 @@ class Dock:
             else:
                 lines.append("")
         self._paint_box(lines, (r - view, col), ed.hint)
+        return r - view
 
     def _set_rows(self, n: int) -> None:
         """Change the number of text rows. Growing takes rows from the bottom of the conversation area (scrolling the conversation up only
@@ -317,6 +322,15 @@ class Dock:
         if typing:
             self._w(f"\x1b[{top + 1};1H")
 
+    def reframe(self) -> None:
+        """After a full-screen view: the region and the box again, with the cursor back where the conversation ends. Left on the footer,
+        everything printed afterwards would be lost under the box."""
+        if not self.active:
+            return
+        self._relayout(cursor_pos(self.out) or self._resume)      # asked before anything here moves the cursor
+        self._paint(typing=False)
+        self._w(f"\x1b[{self._resume[0]};{self._resume[1]}H\x1b[?25h")
+
     def _on_winch(self, *_args) -> None:
         """The window changed size. With our editor the loop notices the flag within a tenth of a second; with readline the box moves at
         once and the line is redrawn in it; while idle it is done at the next prompt."""
@@ -334,20 +348,34 @@ class Dock:
         except Exception:
             return ""
 
-    def _relayout(self) -> None:
-        """New window size while the box has more than its resting size: wipe the old box rows if the window grew, set the region, clamp."""
+    def _end_after_resize(self, cursor_row: int) -> Optional[Tuple[int, int]]:
+        """Where the conversation ends after the window changed under the box. The terminal moves and re-wraps the text, but the cursor stays
+        with its line: it is in the box, a known distance below that end. None = the terminal does not answer."""
+        pos = cursor_pos(self.out)
+        if pos is None:
+            return None
+        width = shutil.get_terminal_size((self.w, self.h)).columns
+        rule_rows = max(1, -(-self.w // max(width, 1)))           # the box's top rule wraps onto more rows in a narrower window
+        gap = max(0, self.h - self.dock_h - self._resume[0])      # empty rows between the conversation and the box
+        return (pos[0] - cursor_row - rule_rows - 1 - gap, self._resume[1])
+
+    def _relayout(self, end: Optional[Tuple[int, int]] = None) -> None:
+        """A new window size: wipe everything below the conversation (old box rows included), push the conversation up into the scrollback
+        if the box now needs its rows, set the region. `end` = where the conversation ends on the new screen (the old row is kept without it)."""
         self._winch = False
-        old_h, old_rows = self.h, self.rows
         self._size()
         if self.h < MIN_HEIGHT:
             return
-        if self.h >= old_h:
-            top = old_h - (old_rows + 3) + 1
-            self._w("".join(f"\x1b[{r};1H\x1b[2K" for r in range(top, old_h + 1)))
-        self.rows = max(1, min(old_rows, self.max_rows))
+        self.rows = max(1, min(self.rows, self.max_rows))
         bottom = self.h - self.dock_h
+        row, col = end or self._resume
+        row = max(1, min(row, self.h))
+        self._w(f"\x1b[r\x1b[{min(row + 1, self.h)};1H\x1b[J")
+        if row > bottom:
+            self._w(f"\x1b[{self.h};1H" + "\n" * (row - bottom))
+            row = bottom
         self._w(f"\x1b[1;{bottom}r")
-        self._resume = (min(self._resume[0], bottom), self._resume[1])
+        self._resume = (row, col)
 
     def _resize(self) -> None:
         self._winch = False

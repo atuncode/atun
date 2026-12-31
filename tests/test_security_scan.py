@@ -19,6 +19,7 @@ def harness(tmp_path):
     root = tmp_path / "proj"
     root.mkdir()
     sess = Session(root=root, mode="auto")
+    sess.last_user_text = "test 10.0.0.5"
     calls = []
 
     def have(binary):
@@ -110,9 +111,9 @@ def test_sast_and_secret_scan_have_no_target_and_use_the_project_jail(harness, t
     sess, tools, calls = harness
     (sess.root / "app.py").write_text("x = 1\n")
     out = tools["sast_scan"].invoke({"path": ".", "tool_name": "semgrep"})
-    assert "ok" in out and calls[-1][0] == "semgrep"
+    assert "[exit 0]" in out and "full output:" in out and calls[-1][0] == "semgrep"
     out2 = tools["secret_scan"].invoke({"path": ".", "tool_name": "gitleaks"})
-    assert "ok" in out2 and calls[-1][0] == "gitleaks"
+    assert "[exit 0]" in out2 and "full output:" in out2 and calls[-1][0] == "gitleaks"
     outside = tools["sast_scan"].invoke({"path": "/etc/passwd", "tool_name": "semgrep"})
     assert "DENIED" in outside or "denied" in outside.lower() or "outside" in outside.lower()
 
@@ -141,3 +142,28 @@ def test_builders_shape_a_sane_command_line():
     assert "--batch" in _EXPLOIT["sqlmap"][1]("http://x", "")
     assert _SAST["semgrep"][1]("/tmp/proj") == ["semgrep", "--config=auto", "--json", "/tmp/proj"]
     assert _SECRETS["gitleaks"][1]("/tmp/proj")[:3] == ["gitleaks", "detect", "--no-git"]
+
+
+def test_recon_flags_cannot_add_a_target_or_run_scripts(harness):
+    sess, tools, calls = harness
+    sess.last_user_text = "scan 10.0.0.5"
+    for flags in ("10.0.0.99", "--script exploit", "-A", "-oN /tmp/x"):
+        assert tools["recon"].invoke({"tool_name": "nmap", "target": "10.0.0.5", "flags": flags}).startswith("REFUSED")
+    assert not calls
+    assert "[exit 0]" in tools["recon"].invoke({"tool_name": "nmap", "target": "10.0.0.5", "flags": "-sV -p 80,443"})
+
+
+def test_automatic_mode_never_asks_and_only_authorizes_what_the_user_named(harness):
+    sess, tools, calls = harness
+    sess.ask_user = lambda q: pytest.fail("asked in automatic mode")
+    sess.last_user_text = "pentest http://localhost:8080/a?id=1"
+    assert tools["security_scope"].invoke({"action": "confirm", "target": "evil.example.com"}).startswith("SKIPPED")
+    assert tools["security_scope"].invoke({"action": "confirm", "target": "localhost"}).startswith("confirmed")
+    assert "[exit 0]" in tools["exploit"].invoke({"tool_name": "sqlmap", "target": "http://localhost:8080/a?id=1"})
+
+
+def test_manual_mode_needs_a_yes_to_authorize_a_target(harness):
+    sess, tools, calls = harness
+    sess.mode = "manual"
+    sess.ask_user = lambda q: "no"
+    assert tools["security_scope"].invoke({"action": "confirm", "target": "10.0.0.5"}).startswith("USER DECLINED")

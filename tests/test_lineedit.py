@@ -66,8 +66,7 @@ def test_editing_keys():
     e.apply(("key", "word-right"))
     assert e.cur == 4
     typed(e, " more")
-    e.apply(("key", "kill-bol"))
-    assert e.text == "" and e.cur == 0                                         # everything from the start of the line to the cursor
+    assert e.apply(("key", "ctrl-u")) == "usage" and e.text == "ello more"       # the usage screen; what was typed stays
 
 
 def test_multiline_lines_home_end_kill_and_vertical_movement():
