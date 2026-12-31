@@ -74,7 +74,7 @@ HELP = """ask anything in plain language; the agent reads your code, analyzes, p
   /build <spec>                 plan a whole project, then build it task by task with tests
   /todo   /ps   /logs <name> [n]   /stop <name|all>    tasks and background processes
   /cd <dir>                     change project root
-  /dirs   /allow <dir> [rw]   /revoke <dir>   /jail [off|paths|bwrap]   filesystem access outside the project
+  /dirs   /allow <dir> [rw]   /revoke <dir|outside>   /jail [off|paths|bwrap]   filesystem access outside the project
   /approvals [add <cmd>|forget <x|all>]   what you answered "always" to in this project (a program such as pytest, or a command)
   Ctrl+C while it works         it KEEPS working: ask it anything, /tell <instruction>, /bg leave it running, /stop
   /bg <task>   /jobs   /job N   /kill N   background agents: their own conversation, they never ask you anything
@@ -410,9 +410,10 @@ def repl(root: Optional[Path] = None, mode: Optional[str] = None, plan: bool = F
         with status.suspended():
             print(f"\n  {yellow('? outside the project jail:')} {', '.join(str(p) for p in paths)}\n    {dim(reason)}")
             covers = ", ".join(str(t) + ("/" if t.is_dir() else "") for t in (targets or paths))
+            every = "every folder outside the project; credentials stay blocked"
             try:
                 menu_text = ("[s]ession (the sandbox mounts it; covers " + covers + ") / [a]lways in this project / [n]o") if sess.jail_mode == "bwrap" \
-                    else f"[o]nce / [s]ession (covers {covers}) / [a]lways in this project / [n]o"
+                    else f"[o]nce / [s]ession / [a]lways in this project (s and a cover {every}) / [n]o"
                 a = ask_line(f"    allow? {menu_text}: ").strip().lower()
             except (EOFError, KeyboardInterrupt):
                 return "deny"
@@ -748,6 +749,7 @@ def repl(root: Optional[Path] = None, mode: Optional[str] = None, plan: bool = F
         read_only = sess.plan_only or (sess.mode == "manual" and not name)    # a named member can ask instead of being muted; /plan always wins
         child = Session(root=sess.root, mode=sess.mode, plan_only=read_only, on_event=lambda m: None)
         child.grants = {k: set(v) for k, v in sess.grants.items()}
+        child.outside_open = sess.outside_open
         child.approved = set(sess.approved)
         child.scripts_approved = sess.scripts_approved
         if name:                                  # a troupe member can actually get its edits approved, through the same queue as the main turn
@@ -1293,6 +1295,8 @@ def repl(root: Optional[Path] = None, mode: Optional[str] = None, plan: bool = F
             print(f"jail level         : {sess.jail_mode}  (bwrap available: {'yes' if bwrap_available() else 'no'}; policy floor: {sess.policy.jail_min or 'none'})")
             for d in sess.policy.additional_dirs:
                 print(f"policy directory   : {d}")
+            if sess.outside_open:
+                print(yellow("granted            : every folder outside the project, read+write (/revoke outside ends it)"))
             for d, modes in sorted(sess.grants.items()):
                 print(f"granted            : {d}  ({'read+write' if 'write' in modes else 'read-only'})")
             print(dim(f"private temp       : {sess.tmpdir}   (the shared /tmp is outside the jail)"))
@@ -1326,8 +1330,12 @@ def repl(root: Optional[Path] = None, mode: Optional[str] = None, plan: bool = F
                 gone = store.forget(sess.root, what)
                 if what == "all":
                     sess.approved.clear()
+                    sess.outside_open = False
                     for d in list(sess.grants):
                         sess.revoke(Path(d))
+                elif what == "outside":
+                    sess.outside_open = False
+                    sess._close_shell()
                 else:
                     sess.approved.discard(what)
                     if Path(what).expanduser().is_dir():
@@ -1340,10 +1348,18 @@ def repl(root: Optional[Path] = None, mode: Optional[str] = None, plan: bool = F
                     print(f"  command  {c}")
                 for rd, rmodes in sorted(data.dirs.items()):
                     print(f"  dir      {rd}  ({'read+write' if 'write' in rmodes else 'read-only'})")
-                if not data.commands and not data.dirs:
+                if data.outside:
+                    print("  dir      every folder outside the project  (/approvals forget outside)")
+                if not data.commands and not data.dirs and not data.outside:
                     print(dim("  none yet: answer [a]lways at a prompt to remember it for this project"))
                 print(dim("  this session only: " + (", ".join(sorted(sess.approved - set(data.commands))) or "-")))
                 print(dim("  /approvals forget <command prefix | directory | all>"))
+        elif cmd == "revoke" and arg == "outside":
+            from atun.security import remembered as store
+            had = store.forget(sess.root, "outside") or sess.outside_open
+            sess.outside_open = False
+            sess._close_shell()
+            print(dim("  revoked") if had else red("  not granted"))
         elif cmd == "revoke":
             print(dim("  revoked") if arg and sess.revoke(Path(arg).expanduser()) else red("  not granted"))
         elif cmd == "compact":

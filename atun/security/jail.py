@@ -60,7 +60,8 @@ class Scope:
     PRIVATE temp directory. The shared /tmp is deliberately not included: it holds other programs' files."""
 
     def __init__(self, root: Path, grants: Optional[Dict[str, Set[str]]] = None, extra: Iterable[str] = (),
-                 temp: Optional[Path] = None):
+                 temp: Optional[Path] = None, everything: bool = False):
+        self.everything = everything                   # the user opened every folder ([s]ession / [a]lways at the prompt)
         self.root = real(root)
         self.grants = grants if grants is not None else {}
         self.extra = [real(e) for e in extra]
@@ -72,6 +73,8 @@ class Scope:
         return out
 
     def allows(self, path: Path, mode: str = "read") -> bool:
+        if self.everything:
+            return True                                # callers still refuse credential locations first
         p = real(path)
         if str(p) in ALWAYS_OK:
             return True

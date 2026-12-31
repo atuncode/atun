@@ -229,7 +229,7 @@ def test_script_requested_in_another_directory_asks_then_creates_it_there(drive,
     assert target.exists() and target.stat().st_mode & 0o111                  # created exactly where asked, and executable
     assert not (proj / "cleanup_tar.sh").exists()                             # never relocated into the project
     assert out.count("? outside the project jail") == 1                       # one question for the whole job
-    assert f"covers {outside.resolve()}/" in out and "Created and made executable." in out
+    assert "s and a cover every folder outside the project" in out and "Created and made executable." in out
 
 
 def test_declining_leaves_no_file_anywhere_and_the_model_is_told_not_to_relocate(drive, proj, outside):

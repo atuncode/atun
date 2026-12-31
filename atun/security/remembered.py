@@ -52,6 +52,7 @@ def _key(root: Path) -> str:
 class Remembered:
     commands: List[str] = field(default_factory=list)            # command prefixes ("pytest -q")
     dirs: Dict[str, List[str]] = field(default_factory=dict)     # directory -> ["read", "write"]
+    outside: bool = False                                        # every folder outside the project
 
 
 def load(root: Path) -> Remembered:
@@ -59,7 +60,7 @@ def load(root: Path) -> Remembered:
     e = _read().get(_key(root), {})
     cmds = [c for c in e.get("commands", []) if isinstance(c, str) and valid_key(c)]
     dirs = {d: [m for m in modes if m in ("read", "write")] for d, modes in (e.get("dirs") or {}).items() if isinstance(modes, list)}
-    return Remembered(cmds, dirs)
+    return Remembered(cmds, dirs, e.get("outside") is True)
 
 
 def can_remember_command(command: str) -> bool:
@@ -143,8 +144,15 @@ def remember_dir(root: Path, directory: Path, modes: set) -> bool:
     return True
 
 
+def remember_outside(root: Path) -> None:
+    with _LOCK:
+        data = _read()
+        data.setdefault(_key(root), {})["outside"] = True
+        _write(data)
+
+
 def forget(root: Path, what: str = "all") -> int:
-    """Forget one command prefix, one directory, or everything (what='all'). Returns how many entries were removed."""
+    """Forget one command prefix, one directory, "outside" (every folder), or everything (what='all'). Returns how many entries were removed."""
     with _LOCK:
         data = _read()
         e = data.get(_key(root))
@@ -152,8 +160,10 @@ def forget(root: Path, what: str = "all") -> int:
             return 0
         n = 0
         if what == "all":
-            n = len(e.get("commands", [])) + len(e.get("dirs", {}))
+            n = len(e.get("commands", [])) + len(e.get("dirs", {})) + bool(e.get("outside"))
             data.pop(_key(root), None)
+        elif what == "outside":
+            n = int(bool(e.pop("outside", False)))
         else:
             if what in e.get("commands", []):
                 e["commands"].remove(what)
@@ -167,7 +177,7 @@ def forget(root: Path, what: str = "all") -> int:
                     del e["dirs"][k]
                     n += 1
                     break
-            if not e.get("commands") and not e.get("dirs"):
-                data.pop(_key(root), None)
+        if not e.get("commands") and not e.get("dirs") and not e.get("outside"):
+            data.pop(_key(root), None)
         _write(data)
     return n

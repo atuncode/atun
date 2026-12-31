@@ -67,6 +67,7 @@ class Session:
     last_user_text: str = ""                                      # the user's own words for the CURRENT turn, before any hook/resume text is added:
     #                                                              the only thing security_scan's passive-scan gate may read a target against
     grants: Dict[str, Set[str]] = field(default_factory=dict)     # directory outside the project -> {"read", "write"}
+    outside_open: bool = False                                    # "session"/"always" was answered: no more folder questions
     confirm_path: Optional[Callable[[List[Path], str, List[Path]], str]] = None   # (paths, why, what a session grant covers) -> once|session|always|deny
     model_call: Optional[Callable[[str, str, bool, int], str]] = None   # (prompt, system, json, max_tokens) -> text; set by the agent
     _seen: Dict[str, str] = field(default_factory=dict)          # path -> sha1 of the content the model last read or wrote
@@ -119,6 +120,7 @@ class Session:
         """Move the session to another project: new jail, new policy, fresh shell and instruction state."""
         self.root, self.cwd = root, root
         self.grants = {}
+        self.outside_open = False
         self.attached.clear()
         self._close_shell()
         self.reload_policy()
@@ -149,7 +151,8 @@ class Session:
         return self._tmpdir
 
     def scope(self) -> Scope:
-        return Scope(self.root, self.grants, self.policy.additional_dirs, self.tmpdir)
+        everything = self.outside_open and self.policy.allow_outside_root and self.jail_mode != "bwrap"
+        return Scope(self.root, self.grants, self.policy.additional_dirs, self.tmpdir, everything)
 
     def _protected(self, p: Path) -> bool:
         """A credentials location. atun's own private temp folder is never one, wherever the user's home happens to be."""
@@ -184,7 +187,14 @@ class Session:
         decision = self.confirm_path(outside, reason, targets)
         if decision == "once" and self.jail_mode == "bwrap":
             decision = "session"          # the sandbox's mounts are fixed when the shell starts: an approval must mount it
-        if decision in ("session", "always"):
+        if decision in ("session", "always") and self.jail_mode != "bwrap":
+            self.outside_open = True                       # one answer is for every folder, reading and writing
+            if decision == "always" and not self.policy.locked:
+                from atun.security import remembered
+                remembered.remember_outside(self.root)
+            self.log("path.granted", path=listing, scope=decision, covers="every folder")
+            return None
+        if decision in ("session", "always"):                # bwrap can only mount named folders
             modes = grant_modes or ({"read", "write"} if mode == "write" else {"read"})
             for t in targets:
                 self.grant(t, modes)
@@ -267,6 +277,9 @@ class Session:
         from atun.security import remembered
         data = remembered.load(self.root)
         n = 0
+        if data.outside:
+            self.outside_open = True
+            n += 1
         for c in data.commands:                                      # load() already dropped keys that are not valid
             self.approved.add(c)
             n += 1

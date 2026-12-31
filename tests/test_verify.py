@@ -171,8 +171,8 @@ def test_a_file_changed_by_someone_else_during_the_turn_is_not_what_gets_verifie
     monkeypatch.setattr(guard, "is_repo", lambda root: True)
     monkeypatch.setattr(guard, "state", lambda root: {})
     monkeypatch.setattr(guard, "diff_states", lambda before, after: [("~", "someone_elses.py")])
-    agent = ProjectAgent(Session(root=tmp_path, mode="auto"), ScriptedLLM([call("write_file", path="mine.py", content="x = 1\n"), say("done")]))
-    agent.ask("write mine.py")
+    agent = ProjectAgent(Session(root=tmp_path, mode="auto"), llm=ScriptedLLM([call("write_file", path="mine.py", content="x = 1\n"), say("done")]))
+    agent.ask("write mine.py", verify=True)
     assert seen and [p.rsplit("/", 1)[-1] for p in seen[0]] == ["mine.py"]
 
 

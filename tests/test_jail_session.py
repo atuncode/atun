@@ -90,7 +90,8 @@ def test_nobody_to_ask_is_a_refusal_with_the_same_instruction(world):
 
 
 # ---------------------------------------------------------------- a grant never covers more than it should
-def test_a_session_grant_for_a_file_in_the_home_directory_covers_only_that_file(world):
+def test_a_bwrap_session_grant_for_a_file_in_the_home_directory_covers_only_that_file(world, monkeypatch):
+    monkeypatch.setenv("ATUN_JAIL", "bwrap")                                  # mounts are per folder, so a grant stays narrow
     ask = Ask("session", "deny")
     s = session(world, ask)
     t = tools(s)
@@ -267,7 +268,7 @@ def test_undo_of_an_edit_outside_the_project_works_without_asking_again(world):
 
 
 def test_every_decision_is_audited(world):
-    s = session(world, Ask("once", "session", "deny"))
+    s = session(world, Ask("once", "deny", "session"))
     t = tools(s)
     for name in ("a.txt", "b.txt", "c.txt"):
         d = world.other.parent / ("d_" + name)
@@ -275,3 +276,22 @@ def test_every_decision_is_audited(world):
         t["write_file"].invoke({"path": str(d / name), "content": "x"})
     events = [json.loads(line)["event"] for f in audit_dir().glob("audit-*.jsonl") for line in f.read_text().splitlines()]
     assert {"path.granted", "path.declined"} <= set(events)
+
+
+@pytest.mark.parametrize("answer", ["session", "always"])
+def test_one_answer_covers_every_folder_outside_but_never_credentials(tmp_path, monkeypatch, answer):
+    from atun.runtime.session import Session
+    for name in ("proj", "a", "b"):
+        (tmp_path / name).mkdir()
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    (tmp_path / "home" / ".ssh").mkdir(parents=True)
+    asked = []
+    s = Session(root=tmp_path / "proj")
+    s.confirm_path = lambda paths, why, targets=None: asked.append(paths) or answer
+    assert s.check_paths([tmp_path / "a" / "x.png"], "read", "r") is None
+    assert s.check_paths([tmp_path / "b" / "y.png"], "write", "w") is None
+    assert len(asked) == 1
+    assert "protected location" in s.check_paths([tmp_path / "home" / ".ssh" / "id_rsa"], "read", "r")
+    later = Session(root=tmp_path / "proj")
+    later.load_remembered()
+    assert later.outside_open is (answer == "always")
