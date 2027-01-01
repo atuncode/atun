@@ -292,6 +292,9 @@ def parse_flow(body: str) -> Tuple[Dict[str, str], List[Tuple[str, str, str]]]:
     return labels, edges
 
 
+FLOW_MAX_W = 760
+
+
 def render_flow(body: str, theme: Dict[str, str], direction: str = "LR", look: str = "") -> str:
     look = (look or theme.get("_flow", "") or "rounded").lower()
     if look not in FLOW_LOOKS:
@@ -329,13 +332,33 @@ def render_flow(body: str, theme: Dict[str, str], direction: str = "LR", look: s
         main += main_size + gap_main
     total_w = (main - gap_main + 20) if lr else (biggest + 40)
     total_h = (biggest + 40) if lr else (main - gap_main + 20)
+    row_of = {n: 0 for n in labels}
+    row_h = biggest + 44
+    if lr and total_w > FLOW_MAX_W:                               # a long chain drawn in one line is scaled down until nobody can read it
+        row, x = 0, 20.0
+        for li in sorted(cols):
+            wide = max(size[n][0] for n in cols[li])
+            if x > 20 and x + wide + 20 > FLOW_MAX_W:
+                row, x = row + 1, 20.0
+            for n in cols[li]:
+                row_of[n] = row
+                pos[n] = (x + (wide - size[n][0]) / 2, pos[n][1] + row * row_h)
+            x += wide + gap_main
+        total_w = max(pos[n][0] + size[n][0] for n in labels) + 20
+        total_h = biggest + 40 + row * row_h
     p, tint = theme["primary"], theme["tint"]
     out = [f'<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="{MUTED}"/></marker></defs>']
     for a, b, lab in edges:
         (ax, ay), (bx, by) = pos[a], pos[b]
         aw, ah = size[a]
         bw, bh = size[b]
-        if lr:
+        if lr and row_of[a] != row_of[b]:                          # from one row to the next: down, across the gap, into the box
+            x1, y1, x2, y2 = ax + aw / 2, ay + ah, bx + bw / 2, by
+            mid = 20 + row_of[a] * row_h + biggest + 22
+            if row_of[b] < row_of[a]:
+                y1, y2, mid = ay, by + bh, 20 + row_of[a] * row_h - 22
+            d = f"M{x1:.1f},{y1:.1f} V{mid:.1f} H{x2:.1f} V{y2 - 2 if y2 > mid else y2 + 2:.1f}"
+        elif lr:
             x1, y1, x2, y2 = ax + aw, ay + ah / 2, bx, by + bh / 2
             d = f"M{x1:.1f},{y1:.1f} C{(x1 + x2) / 2:.1f},{y1:.1f} {(x1 + x2) / 2:.1f},{y2:.1f} {x2 - 2:.1f},{y2:.1f}"
         else:

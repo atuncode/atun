@@ -106,7 +106,8 @@ def make_graphical_tools(sess: Session, hooked) -> list:
                     return f"error: {bad}"
                 sess.log("browser", action="open", url=scrub(url)[:200])
                 said = g.goto(url)
-                return describe(sess, g, lim) + (f"\n[{said}]" if said else "")
+                using = getattr(g, "take_notice", lambda: "")()
+                return describe(sess, g, lim) + (f"\n[{said}]" if said else "") + (f"\n[browser: {using}. Tell the user which browser this is.]" if using else "")
             if a == "read":
                 return describe(sess, g, lim)
             if a == "links":

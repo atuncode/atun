@@ -13,6 +13,7 @@ def isolated_config(tmp_path, monkeypatch):
     monkeypatch.setenv("ATUN_STATE_DIR", str(tmp_path / "_state"))
     monkeypatch.setenv("ATUN_HOME", str(tmp_path / "_home"))               # ~/.atun: user skills and the trust record
     monkeypatch.setenv("ATUN_WORKSPACE", str(tmp_path / "_workspace"))      # scripts and builds never write into the repo
+    monkeypatch.setenv("ATUN_BROWSER_LIVE", "0")             # a test never attaches to the developer's running Chrome
     monkeypatch.setenv("ATUN_OPEN_BROWSER", "0")              # a test never opens a browser, reads the clipboard or waits for a key
     monkeypatch.setenv("ATUN_WATCH_CLIPBOARD", "0")
     monkeypatch.setenv("ATUN_GPU", "none")                   # the tests must not depend on the GPU of the machine that runs them (NVIDIA changes the default model and window)

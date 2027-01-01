@@ -139,7 +139,7 @@ class Doc:
     def theme(self) -> Dict[str, str]:
         """The colours, plus the other choices the figure and docx renderers read (keys starting with _)."""
         st = self.style
-        t = dict(THEMES.get(st["theme"], THEMES["ocean"]))
+        t = docstyle.brand(self.meta, THEMES.get(st["theme"], THEMES["ocean"]))
         t.update({"_palette": st["palette"], "_look": st["look"], "_flow": st["flow"], "_cards": st["cards"], "_tables": st["tables"], "_headings": st["headings"]})
         return t
 
@@ -202,6 +202,37 @@ def with_defaults(meta: dict, body: str) -> Tuple[dict, str]:
     return meta, "\n".join(lines)
 
 
+COVER_TITLE = {"gradient": (40, 166), "band": (40, 138), "split": (34, 99), "minimal": (34, 166), "centered": (40, 150)}   # style -> (pt, usable mm)
+
+
+def cover_title_size(title: str, style: str) -> int:
+    """The cover title's size in points: the style's own, or smaller so that the longest word fits its column on one line."""
+    base, width = COVER_TITLE.get(style, (40, 166))
+    need = max((len(w) * (0.74 if w.isupper() else 0.62) for w in title.split()), default=0)   # width of the longest word, in ems
+    return base if not need else max(18, min(base, int(width / (need * 0.3528))))
+
+
+WORDS = {"es": ("Contenido", "Página"), "pt": ("Conteúdo", "Página"), "fr": ("Sommaire", "Page"), "de": ("Inhalt", "Seite"), "en": ("Contents", "Page")}
+STOPWORDS = {"es": {"el", "los", "las", "del", "y", "una", "con", "por", "para", "es"}, "pt": {"o", "os", "do", "da", "em", "uma", "com", "não", "são", "é"},
+             "fr": {"le", "les", "des", "et", "une", "est", "pour", "avec", "dans", "du"}, "de": {"der", "die", "und", "das", "ist", "mit", "für", "ein", "nicht", "den"},
+             "en": {"the", "and", "of", "is", "to", "with", "for", "this", "are", "that"}}
+
+
+def _all_text(nodes: list) -> str:
+    return " ".join(n.text + " " + _all_text(n.children) for n in nodes)
+
+
+def language(meta: dict, text: str) -> str:
+    """The language of the words atun adds itself (contents, page number): `lang:` in the front matter, else what the text is written in."""
+    said = str(meta.get("lang") or "").strip().lower()[:2]
+    if said in WORDS:
+        return said
+    words = re.findall(r"[^\W\d_]+", text.lower())
+    score = {k: sum(w in v for w in words) for k, v in STOPWORDS.items()}
+    best = max(score, key=lambda k: score[k])
+    return best if score[best] >= 3 and score[best] > score["en"] else "en"
+
+
 def parse(text: str) -> Doc:
     meta, body = parse_front_matter(text.replace("\r\n", "\n"))
     meta, body = with_defaults(meta, body)
@@ -261,13 +292,15 @@ body{margin:0;font:11pt/1.6 "Segoe UI","Helvetica Neue",Arial,"Noto Sans",sans-s
 .cover{background:linear-gradient(135deg,var(--dark),var(--p) 70%%,var(--a));color:#fff;min-height:297mm;display:flex;flex-direction:column;justify-content:center;padding:0 22mm;position:relative;break-after:page;overflow:hidden}
 .cover .label{letter-spacing:.2em;text-transform:uppercase;font-size:10pt;opacity:.85;margin-bottom:18px;border-left:4px solid var(--a);padding-left:12px}
 .cover h1{font-size:40pt;line-height:1.1;margin:0 0 14px;border:0;color:#fff;padding:0}
+section.cover h1{text-transform:none;letter-spacing:normal;overflow-wrap:anywhere;border-left:0;padding-left:0}
+.page .toc h2{border:0;padding:0}
 .cover .sub{font-size:16pt;opacity:.9;max-width:520px}.cover .meta{position:absolute;left:22mm;bottom:22mm;font-size:11pt;opacity:.9}
 .cover .meta b{display:block;font-size:13pt}.cover img.logo{position:absolute;right:22mm;top:20mm;max-height:60px;max-width:180px}
 .cover:after{content:"";position:absolute;right:-60px;bottom:-60px;width:260px;height:260px;border-radius:50%%;background:rgba(255,255,255,.08)}
 h1,h2,h3,h4{color:var(--dark);line-height:1.25;break-after:avoid}h1{font-size:22pt;border-bottom:3px solid var(--p);padding-bottom:6px;margin:34px 0 14px}
 h2{font-size:16pt;margin:28px 0 10px;color:var(--p)}h3{font-size:13pt;margin:20px 0 8px}a{color:var(--p)}
 .toc{background:var(--tint);border-radius:12px;padding:18px 24px;margin:8px 0 28px;break-inside:avoid}.toc h2{margin:0 0 8px;font-size:14pt}
-.toc ol{margin:0;padding-left:20px}.toc li{margin:3px 0}.toc li.l3{margin-left:18px;font-size:10pt;color:var(--muted)}.toc a{text-decoration:none}
+.toc ol{margin:0;padding-left:0;list-style:none}.toc li{margin:3px 0}.toc li.l3{margin-left:18px;font-size:10pt;color:var(--muted)}.toc a{text-decoration:none}
 table{border-collapse:collapse;width:100%%;margin:14px 0;font-size:10pt;break-inside:avoid}th{background:var(--p);color:#fff;text-align:left;padding:8px 10px}
 td{padding:7px 10px;border-bottom:1px solid var(--line)}tr:nth-child(even) td{background:var(--tint)}
 code{background:#f1f5f9;border-radius:4px;padding:1px 5px;font:9.5pt "JetBrains Mono",Consolas,monospace}
@@ -277,13 +310,14 @@ img{max-width:100%%;height:auto;border-radius:8px}hr{border:0;border-top:1px sol
 .grid{display:grid;gap:14px;margin:16px 0;grid-template-columns:repeat(var(--cols,2),minmax(0,1fr))}
 .card,.stat{background:#fff;border:1px solid var(--line);border-left:5px solid var(--c,var(--p));border-radius:12px;padding:14px 16px;break-inside:avoid;box-shadow:0 1px 4px rgba(15,23,42,.07)}
 .card .ic,.callout .ic{width:36px;height:36px;border-radius:10px;background:var(--t,var(--tint));color:var(--c,var(--p));display:inline-flex;align-items:center;justify-content:center;font-size:17px;flex:none}
+.card ul,.card ol,.callout ul,.callout ol{margin:6px 0;padding-left:20px}.frame img{max-height:150mm}
 .card .hd{display:flex;gap:10px;align-items:center;margin-bottom:6px}.card .hd b{font-size:12pt;color:var(--dark)}.card p,.callout p{margin:6px 0}
 .stat{text-align:left}.stat .v{white-space:nowrap;font-size:22pt;font-weight:700;color:var(--c,var(--p));line-height:1.1}.stat .l{color:var(--muted);font-size:10pt;margin-top:4px}
 .stat .ic{position:absolute;top:10px;right:10px;color:var(--c,var(--p));opacity:.85}.stat{position:relative}
 .callout{display:flex;gap:12px;background:var(--t);border:1px solid var(--c);border-left:5px solid var(--c);border-radius:10px;padding:12px 16px;margin:16px 0;break-inside:avoid}
 .callout .ic{background:#fff}.callout b.t{display:block;color:var(--c);margin-bottom:2px}
-.frame{border:1.5px solid var(--p);border-radius:12px;margin:22px 0 16px;padding:18px 18px 8px;position:relative;break-inside:avoid}
-.frame>.ft{position:absolute;top:-12px;left:16px;background:var(--p);color:#fff;border-radius:999px;padding:1px 14px;font-size:9.5pt;font-weight:600}
+.frame{border:1.5px solid var(--p);border-radius:12px;margin:16px 0;padding:12px 18px 8px;break-inside:avoid}
+.frame>.ft{display:inline-block;margin-bottom:8px;background:var(--p);color:#fff;border-radius:999px;padding:1px 14px;font-size:9.5pt;font-weight:600}
 .chart{margin:16px 0;break-inside:avoid;text-align:center}.chart svg{width:100%%;height:auto;max-width:640px}.chart .ct{font-weight:600;color:var(--dark);margin-bottom:4px;text-align:left}
 .card table,.frame table{margin:8px 0;font-size:9.5pt}.card .chart,.frame .chart{margin:8px 0}.card svg{max-width:100%%}
 .pagebreak{break-after:page}.part-cover .page,.part-cover .toc{display:none}.part-body .cover{display:none}
@@ -309,7 +343,7 @@ body.dn-airy{font-size:12pt;line-height:1.75}body.dn-airy .page{padding:44px 52p
 .cd-flat .callout{border:0;border-top:4px solid var(--c);border-radius:0}.cd-flat .frame{border-radius:0}.cd-flat .frame>.ft{border-radius:0}
 .cd-minimal .card,.cd-minimal .stat{border:0;border-bottom:1px solid var(--line);border-radius:0;box-shadow:none;background:none;padding:8px 2px}
 .cd-minimal .card .ic{background:none;width:auto;height:auto}.cd-minimal .callout{background:none;border:0;border-left:3px solid var(--c);border-radius:0}
-.cd-minimal .frame{border:0;border-top:1px solid var(--line);border-radius:0;padding-top:20px}.cd-minimal .frame>.ft{background:none;color:var(--muted);padding-left:0;left:0;border-radius:0}
+.cd-minimal .frame{border:0;border-top:1px solid var(--line);border-radius:0;padding-top:10px}.cd-minimal .frame>.ft{background:none;color:var(--muted);padding-left:0;border-radius:0}
 .tb-lines th{background:none;color:var(--dark);border-bottom:2px solid var(--p)}.tb-lines tr:nth-child(even) td{background:none}
 .tb-grid th{background:var(--tint);color:var(--dark);border:1px solid #cbd5e1}.tb-grid td{border:1px solid #cbd5e1}.tb-grid tr:nth-child(even) td{background:none}
 .cover-band,.cover-split,.cover-minimal,.cover-centered{background:#fff;color:var(--ink)}
@@ -422,10 +456,13 @@ class HtmlBuilder:
         logo = self.image(str(m["logo"])) if m.get("logo") else None
         parts = ['<section class="cover">' if style == "gradient" else f'<section class="cover cover-{style}">']
         if logo:
-            parts.append(f'<img class="logo" src="{logo}">')
+            bare = ' style="background:none;padding:0"' if m.get("logo_box") is False else ""
+            parts.append(f'<img class="logo" src="{logo}"{bare}>')
         if m.get("label"):
             parts.append(f'<div class="label">{e("label")}</div>')
-        parts.append(f'<h1>{e("title")}</h1>')
+        size = cover_title_size(str(m["title"]), style)
+        shrink = f' style="font-size:{size}pt"' if size < COVER_TITLE.get(style, (40, 166))[0] else ""
+        parts.append(f'<h1{shrink}>{e("title")}</h1>')
         if m.get("subtitle"):
             parts.append(f'<div class="sub">{e("subtitle")}</div>')
         meta = "".join(f"<b>{e(k)}</b>" if k == "author" else f"<span>{e(k)}</span>" for k in ("author", "date") if m.get(k))
@@ -445,11 +482,14 @@ class HtmlBuilder:
         return ('<header class="titleblock">' + (f'<img class="logo" src="{logo}">' if logo else "") + (f'<div class="label">{e("label")}</div>' if m.get("label") else "")
                 + f'<h1>{e("title")}</h1>' + (f'<div class="sub">{e("subtitle")}</div>' if m.get("subtitle") else "") + (f'<div class="meta">{meta}</div>' if meta else "") + "</header>")
 
+    def lang(self) -> str:
+        return language(self.doc.meta, " ".join(t for _l, t, _s in self.headings) + " " + _all_text(self.doc.body))
+
     def toc(self) -> str:
         if not self.doc.meta.get("toc") or not self.headings:
             return ""
         items = "".join(f'<li class="l{lvl}"><a href="#{slug}">{htmllib.escape(text)}</a></li>' for lvl, text, slug in self.headings)
-        return f'<nav class="toc"><h2>Contents</h2><ol>{items}</ol></nav>'
+        return f'<nav class="toc"><h2>{WORDS[self.lang()][0]}</h2><ol>{items}</ol></nav>'
 
     def build(self, part: str = "all") -> str:
         self.headings, self._ids = [], {}
@@ -564,7 +604,7 @@ def to_pdf(text: str, out: Path, base: Path, root: Path, theme: str = "", allow:
     has_cover = bool(b.cover())
     head = str(doc.meta.get("header") or doc.meta.get("title") or "")
     foot = str(doc.meta.get("footer") or doc.meta.get("author") or "")
-    page_no = 'Page <span class="pageNumber"></span> / <span class="totalPages"></span>'
+    page_no = WORDS[b.lang()][1] + ' <span class="pageNumber"></span> / <span class="totalPages"></span>'
 
     def run() -> int:
         from playwright.sync_api import sync_playwright
@@ -1209,7 +1249,7 @@ def to_docx(text: str, out: Path, base: Path, root: Path, theme: str = "", allow
         b = HtmlBuilder(doc)
         b.build()
         if b.headings:
-            d.add_paragraph("Contents", style="Heading 1")
+            d.add_paragraph(WORDS[language(meta, _all_text(doc.body))][0], style="Heading 1")
             for lvl, txt, _s in b.headings:
                 p = d.add_paragraph()
                 p.paragraph_format.left_indent = Cm(0.8 * (lvl - 2))

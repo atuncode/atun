@@ -131,22 +131,28 @@ In `auto` mode none of this asks: a target you named (or confirmed before) is au
 |---|---|
 | `web` | search and static pages: DuckDuckGo, Google, GitHub, Stack Overflow, Hacker News (unchanged) |
 | `browse` / `browse_save` | one-shot headless scraping: rendered text, links, CSS-selector extraction, the page's XHR/JSON API calls; save a page as pdf, png, html, md, json, csv or docx |
-| `browser` | a **visible Chromium window** driven from the backend and kept open between calls: open, read, `elements` (numbered buttons/links/fields, then click/type/hover/select by `ref=N`), mouse `move`/`clickat` by pixel, `wait`, `download` (an image or link into the project), tabs (`tabs`/`tab`/`newtab`/`closetab`; links that open a new tab are followed), scroll, back, extract, screenshot. You can watch it and log in by hand. Headless when there is no display (`ATUN_BROWSER_HEADLESS=1` forces it) |
+| `browser` | a **visible browser window** driven from the backend and kept open between calls: open, read, `elements` (numbered buttons/links/fields, then click/type/hover/select by `ref=N`), mouse `move`/`clickat` by pixel, `wait`, `download` (an image or link into the project), tabs (`tabs`/`tab`/`newtab`/`closetab`; links that open a new tab are followed), scroll, back, extract, screenshot. You can watch it and log in by hand. Headless when there is no display (`ATUN_BROWSER_HEADLESS=1` forces it) |
 
-**Sites with robot checks (Google, etc.):** atun never solves or evades CAPTCHAs. `browser action=human` brings the window forward and waits while *you* solve it. To avoid most checks, drive your own Chrome: `ATUN_BROWSER_CDP=auto atun` finds Chrome (Linux, macOS, Windows), starts it with a dedicated owner-only profile (`~/.config/atun/chrome-profile`, your main profile is never touched) or attaches if it already listens on 9222; sign in to Gmail/LinkedIn once in that window and it is remembered; atun closes only the tabs it opened. By hand instead: start it with `google-chrome --remote-debugging-port=9222`, then run atun with `ATUN_BROWSER_CDP=http://127.0.0.1:9222` (atun opens its own tab and leaves yours alone; `close` only disconnects). Or set `ATUN_BROWSER_PROFILE=1` to keep a private atun profile you sign into once. Cookie banners are accepted automatically on `open`.
+**Sites with robot checks (Google, etc.):** atun never solves or evades CAPTCHAs. `browser action=human` brings the window forward and waits while *you* solve it. To avoid most checks, use your own Chrome (see below). Cookie banners are accepted automatically on `open`.
 
 **Your own dev server:** `localhost` / `127.0.0.1` pages open fine ("open localhost:3000 and check the upload page"); a page you opened there can load and download its own files. Your LAN, cloud metadata addresses and any public page reaching into localhost stay blocked. `ATUN_BROWSER_LOCAL=0` turns it off. When you mention a browser, Chrome or a URL, the browser tool is ready on the first step.
 
 **Email, forms, applications:** `compose` opens a filled Gmail draft, `upload` attaches a file (a CV), `copy`/`paste` move text. Clicking a button that sends, submits, applies, posts, pays or deletes (Send, Easy Apply, Submit application, Buy...) always asks you yes/no first, in every mode, and is refused when nobody can be asked (one-shot `ask`, background jobs). atun does not scrape LinkedIn profiles or contact lists in bulk and does not mass-message.
 
-Safeguards: every request the page makes (redirects and subresources too) must go to a public http(s) host; private profile per session, no downloads;
+Safeguards: every request the page makes (redirects and subresources too) must go to a public http(s) host; in an attached Chrome the request check covers atun's own tabs only, and a redirect or a popup's first request is hidden rather than stopped;
 text that looks like an API key is never typed into a page; plan mode allows only the passive actions; page content is labelled untrusted.
 
 `doc_write` designs `.pdf`, `.docx` and `.html` from Markdown plus front matter and `:::` blocks: cover page, running header/footer, contents,
 cards, stats, callouts, frames, icons, eleven colour themes, and **charts and diagrams** drawn natively (bar, stacked, horizontal bar, line, area, pie, donut, and `A -> B -> C` flow diagrams) that can sit inside cards, grid columns and frames next to markdown tables. In DOCX they are embedded as pictures. Example: `docs/examples/report.md`. Without Chromium the PDF falls back to pandoc.
 
 ## Everyday browser use (examples)
-Start with your own Chrome so sites trust it: `ATUN_BROWSER_CDP=auto atun` (first time: sign in to Gmail / LinkedIn / whatever in the window that opens; it is remembered). Then just ask, in any language:
+With a display, `browser` picks the first of these that works and says which one it is using:
+
+1. **Your running Chrome** (144 or later), with your logins. Switch on remote debugging once at `chrome://inspect/#remote-debugging` and click Allow when Chrome asks. atun works only in the tabs it opens: it does not list, filter or close yours. It can still open any site you are signed in to, and other programs on the computer can ask Chrome to connect while the switch is on. `ATUN_BROWSER_LIVE=0` never attaches.
+2. **Your installed Chrome with atun's own profile** (`~/.config/atun/chrome-profile`): sign in once and it is remembered. The window closes when atun exits.
+3. **The bundled Chromium** with a fresh private profile, also what runs headless.
+
+Then just ask, in any language:
 
 | Ask | What atun does |
 |---|---|
@@ -158,7 +164,7 @@ Start with your own Chrome so sites trust it: `ATUN_BROWSER_CDP=auto atun` (firs
 | a robot check appears | atun stops and says so; `human` waits while you solve it in the window |
 
 Actions of `browser`: open, read, elements, links, extract, images, click, type, press, hover, move, clickat, select, wait, scroll, back, tabs, tab, newtab, closetab, download, upload, copy, paste, compose, cookies, human, screenshot, close. `ref=N` comes from `elements` / `images` and is renumbered whenever you call them again or the page changes.
-Environment: `ATUN_BROWSER_CDP=auto|<url>` (your Chrome), `ATUN_BROWSER_CDP_PORT` (default 9222), `ATUN_BROWSER_PROFILE=1` (persistent private Chromium profile), `ATUN_BROWSER_HEADLESS=1`.
+Environment: `ATUN_BROWSER_LIVE=0` (never attach to your running Chrome), `ATUN_BROWSER_CDP=auto|<url>` (a Chrome with a debugging port), `ATUN_BROWSER_CDP_PORT` (default 9222), `ATUN_BROWSER_PROFILE=1` (persistent private Chromium profile), `ATUN_BROWSER_HEADLESS=1`.
 Plain conversation needs no tools: greetings, general questions, math and writing are answered directly.
 
 ## Current code, not last year's

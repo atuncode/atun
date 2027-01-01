@@ -56,6 +56,18 @@ def _coerce(value: Any, typ: str) -> Any:
     return value if isinstance(value, str) else json.dumps(value) if isinstance(value, (dict, list)) else str(value)
 
 
+def rename_aliases(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
+    """Names models keep using for a parameter. `run_code` is confused with `run_shell`: command= means code=, and with no language it is a shell script.
+    Done before the tool runs, so every safety check sees the script under its real name."""
+    if name != "run_code" or args.get("code") or not args.get("command"):
+        return args
+    out = dict(args)
+    out["code"] = out.pop("command")
+    if not out.get("language"):
+        out["language"] = "bash"
+    return out
+
+
 def fit_args(tool: Any, args: Dict[str, Any]) -> Dict[str, Any]:
     """The model's arguments shaped to the tool's declared types, before strict validation. Local models often send a JSON OBJECT where the tool wants the JSON as
     a STRING (`diagram(spec={...})` against `spec: str`) and then repeat the same rejected call: an object/array for a string parameter becomes its JSON text,
@@ -65,6 +77,7 @@ def fit_args(tool: Any, args: Dict[str, Any]) -> Dict[str, Any]:
     except Exception:
         return args
     props = schema.get("properties") or {}
+    args = rename_aliases(getattr(tool, "name", ""), args)
     out = dict(args)
     for k, v in args.items():
         decl = props.get(k) or {}
@@ -79,7 +92,7 @@ def fit_args(tool: Any, args: Dict[str, Any]) -> Dict[str, Any]:
 
 def _validate(spec: ToolSpec, args: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     clean: Dict[str, Any] = {}
-    for k, v in args.items():
+    for k, v in rename_aliases(spec.name, args).items():
         if k not in spec.params:
             continue                       # ignore hallucinated extra arguments
         try:

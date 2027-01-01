@@ -1,14 +1,17 @@
 """The browser driver: one Chromium/Chrome window that atun controls through Playwright, kept open between calls.
 
-Three ways to get a browser: the bundled Chromium (fresh private profile per session, the default), an opt-in persistent profile
-(ATUN_BROWSER_PROFILE=1), or the user's own Chrome (ATUN_BROWSER_CDP=auto|<url>: started with a dedicated profile or attached to). Every
-request goes through a public-address gate, a visible pointer glides to what atun clicks, cookie banners are accepted, and nothing here decides
-whether an action is allowed: that is the tool's job (tools/graphical.py). Playwright's sync objects belong to one thread, so every call runs
-on a single worker thread."""
+With a display, the first of these that works: the user's running Chrome (when they allowed it at chrome://inspect/#remote-debugging), the installed
+Chrome with atun's saved profile, the bundled Chromium with a fresh private profile (also what runs headless). ATUN_BROWSER_CDP=auto|<url> and
+ATUN_BROWSER_PROFILE override that. In a Chrome atun only attached to, everything (safety gate, pointer, tab list) is limited to the tabs atun
+opened and the ones those open. Requests go through a public-address gate, a visible pointer glides to what atun clicks, cookie banners are
+accepted, and nothing here decides whether an action is allowed: that is the tool's job (tools/graphical.py). Playwright's sync objects belong
+to one thread, so every call runs on a single worker thread, which also keeps serving the browser while atun is idle."""
 import atexit
 import os
 import re
+import socket
 import sys
+import threading
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -190,6 +193,35 @@ def ensure_chrome(port: int = 9222) -> str:
     raise RuntimeError(f"started {exe} but it never opened the debug port {port} (is another Chrome using that profile?)")
 
 
+def user_data_dirs() -> List[Path]:
+    """Where the user's everyday Chrome/Chromium keeps its profile."""
+    home = Path.home()
+    if sys.platform == "win32":
+        base = Path(os.environ.get("LOCALAPPDATA") or home / "AppData" / "Local")
+        return [base / "Google" / "Chrome" / "User Data", base / "Chromium" / "User Data"]
+    if sys.platform == "darwin":
+        base = home / "Library" / "Application Support"
+        return [base / "Google" / "Chrome", base / "Chromium"]
+    return [home / ".config" / "google-chrome", home / ".config" / "chromium"]
+
+
+def live_chrome(dirs: Optional[List[Path]] = None) -> Optional[str]:
+    """The address of the user's running Chrome when it allows remote debugging (chrome://inspect/#remote-debugging), else None. That mode has
+    no /json/version to ask: Chrome writes the port and the connection path to DevToolsActivePort. ATUN_BROWSER_LIVE=0 never attaches."""
+    if os.environ.get("ATUN_BROWSER_LIVE", "1").strip().lower() in ("0", "false", "no", "off"):
+        return None
+    for d in user_data_dirs() if dirs is None else dirs:
+        try:
+            port, path = (d / "DevToolsActivePort").read_text().split()
+            if not path.startswith("/devtools/"):
+                continue
+            with socket.create_connection(("127.0.0.1", int(port)), timeout=1):      # the file stays behind when Chrome is gone
+                return f"ws://127.0.0.1:{int(port)}{path}"
+        except (OSError, ValueError):
+            continue
+    return None
+
+
 def want_visible() -> bool:
     if os.environ.get("ATUN_BROWSER_HEADLESS"):
         return False
@@ -210,58 +242,176 @@ class BrowserSession:
         self._ctx: Any = None
         self._attached = False                                          # driving the user's own Chrome
         self._mine: List[Any] = []                                      # tabs atun opened (closed on exit; the user's own tabs are never touched)
+        self.mode = ""                                      # which browser this is, in words for the user
+        self._notice = ""                                   # said once, with the first result
+        self._stop = threading.Event()
         self._verdicts: Dict[str, Optional[str]] = {}
         self.blocked: List[str] = []
         self._guard: Optional[GuardProxy] = None
         self._violation = ""                                # a redirect reached somewhere it must not: the page is discarded
-        atexit.register(self.close)
+        # plain atexit runs after the worker thread is shut down, too late to close atun's tabs in the user's Chrome
+        getattr(threading, "_register_atexit", atexit.register)(self.close)
+        self._gone = False                                  # the window or connection was closed under us
 
     # -- everything below runs on the worker thread
     def _start(self) -> Any:
         if self._page is not None:
-            return self._page
+            if not self._gone and (self._browser is None or self._browser.is_connected()):
+                if self._page.is_closed():                              # the user closed atun's tab
+                    left = self._pages()
+                    self._page = left[-1] if left else self._own(self._ctx.new_page())
+                return self._page
+            self._drop()                                                # Chrome was closed, or remote debugging switched off
         try:
             from playwright.sync_api import sync_playwright
         except ImportError:
             raise RuntimeError(INSTALL_HINT) from None
         self._pw = sync_playwright().start()
+        try:
+            ctx = self._connect()
+        except Exception:
+            self._drop()
+            raise
+        self._ctx = ctx
+        self._mine = []
+        self._gone = False
+        ctx.on("close", lambda _: setattr(self, "_gone", True))
+        if self._attached:                                              # their browser: wire only our own tabs, and leave their dialogs open
+            ctx.on("dialog", self._dialog)
+            self._page = self._own(ctx.new_page())
+        else:
+            ctx.route("**/*", self._gate)
+            ctx.on("request", self._watch_redirect)
+            ctx.add_init_script(CURSOR_JS)                              # a visible pointer: Chromium does not draw Playwright's virtual mouse
+            self._page = self._own(ctx.pages[0] if ctx.pages else ctx.new_page())
+        ctx.set_default_timeout(20000)
+        threading.Thread(target=self._heartbeat, args=(self._ex,), name="atun-browser-idle", daemon=True).start()
+        return self._page
+
+    def _connect(self) -> Any:
+        """Open or attach to a browser and return its context (see the module docstring for the order)."""
         prof = profile_dir()
-        opts: Dict[str, Any] = dict(user_agent=BROWSER_UA, accept_downloads=False, service_workers="block", no_viewport=self.visible)
+        cdp = os.environ.get("ATUN_BROWSER_CDP", "").strip()
+        auto = cdp.lower() in ("auto", "1", "true", "yes", "on")
+        why = ""
+        if self.visible and not prof and (auto or not cdp) and (live := live_chrome()):
+            try:
+                ctx = self._attach(live, timeout=60000)                 # Chrome asks the user to allow it
+                self.mode = "your running Chrome (atun works only in the tabs it opens)"
+                self._notice = self.mode
+                return ctx
+            except Exception as e:
+                why = f"could not connect to your running Chrome ({str(e).splitlines()[0][:100]}); "
+                cdp, auto = "", False
+        if auto:
+            cdp = ensure_chrome(int(os.environ.get("ATUN_BROWSER_CDP_PORT", "9222")))
+        if cdp:
+            try:
+                ctx = self._attach(cdp)
+            except Exception as e:
+                raise RuntimeError(f"cannot attach to Chrome at {cdp}: check it is running with remote debugging, "
+                                   f"or unset ATUN_BROWSER_CDP. ({str(e).splitlines()[0][:100]})") from None
+            self.mode = self._notice = f"the Chrome at {cdp} (atun works only in the tabs it opens)"
+            return ctx
+        self._attached = False
+        self._guard = GuardProxy(self.check, lambda: self.local, self.blocked.append)      # every connection of a browser we start goes through it
+        proxy = {"server": self._guard.server}
+        size = "--start-maximized" if self.visible else "--window-size=1280,900"
+        args = [size, *CHROMIUM_ARGS]
+        opts: Dict[str, Any] = dict(accept_downloads=False, service_workers="block", no_viewport=self.visible)
         if not self.visible:
             opts["viewport"] = {"width": 1280, "height": 900}
-        cdp = os.environ.get("ATUN_BROWSER_CDP", "").strip()
-        if cdp.lower() in ("auto", "1", "true", "yes", "on"):
-            cdp = ensure_chrome(int(os.environ.get("ATUN_BROWSER_CDP_PORT", "9222")))
-        self._attached = bool(cdp)
-        proxy = None
-        args = ["--window-size=1280,900", *CHROMIUM_ARGS]
-        if not cdp:                                                     # our own Chromium: every connection goes through the guard
-            self._guard = GuardProxy(self.check, lambda: self.local, self.blocked.append)
-            proxy = {"server": self._guard.server}
+        exe = chrome_exe() if self.visible and not prof else None
+        if exe:
+            own = Path.home() / ".config" / "atun" / "chrome-profile"
+            try:
+                own.mkdir(parents=True, exist_ok=True, mode=0o700)
+                ctx = self._pw.chromium.launch_persistent_context(str(own), executable_path=exe, headless=False, args=args, proxy=proxy, **opts)
+                self.mode = "Chrome with atun's saved profile (logins are remembered)"
+                self._notice = why + self.mode
+                return ctx
+            except Exception as e:                                      # e.g. another atun session holds the profile
+                why += f"could not start your installed Chrome ({str(e).splitlines()[0][:100]}); "
+        opts["user_agent"] = BROWSER_UA
         try:
-            if cdp:                                                     # opt-in: drive the user's own, already signed-in Chrome (start it with --remote-debugging-port=9222)
-                self._browser = self._pw.chromium.connect_over_cdp(cdp)
-                ctx = self._browser.contexts[0] if self._browser.contexts else self._browser.new_context()
-            elif prof:                                                  # opt-in: logins and consent choices survive between sessions
+            if prof:                                                    # opt-in: logins and consent choices survive between sessions
                 ctx = self._pw.chromium.launch_persistent_context(str(prof), headless=not self.visible, args=args, proxy=proxy, **opts)
+                self.mode = f"Chromium with the profile in {prof}"
             else:
                 self._browser = self._pw.chromium.launch(headless=not self.visible, args=args, proxy=proxy)
                 ctx = self._browser.new_context(**opts)
+                self.mode = "a private test Chromium (no saved logins)"
         except Exception as e:
-            self._pw.stop()
-            self._pw = None
-            if cdp:
-                raise RuntimeError(f"cannot attach to your Chrome at {cdp}: start it with `google-chrome --remote-debugging-port=9222` (or chromium), "
-                                   f"then retry, or unset ATUN_BROWSER_CDP. ({str(e).splitlines()[0][:100]})") from None
             raise RuntimeError(INSTALL_HINT + " (" + str(e).splitlines()[0][:120] + ")") from None
-        ctx.route("**/*", self._gate)
-        ctx.on("request", self._watch_redirect)
-        ctx.add_init_script(CURSOR_JS)                                  # a visible pointer: Chromium does not draw Playwright's virtual mouse
-        ctx.set_default_timeout(20000)
-        self._ctx = ctx
-        self._page = ctx.new_page() if cdp else (ctx.pages[0] if ctx.pages else ctx.new_page())
-        self._mine.append(self._page)
-        return self._page
+        self._notice = why + self.mode if self.visible else why
+        return ctx
+
+    def _attach(self, url: str, timeout: float = 30000) -> Any:
+        """Connect to a Chrome that is already running, without changing its download folder, focus or media settings."""
+        try:
+            self._browser = self._pw.chromium.connect_over_cdp(url, timeout=timeout, no_defaults=True)
+        except TypeError:                                               # an older Playwright has no such switch
+            self._browser = self._pw.chromium.connect_over_cdp(url, timeout=timeout)
+        self._attached = True
+        return self._browser.contexts[0] if self._browser.contexts else self._browser.new_context()
+
+    def _own(self, page: Any) -> Any:
+        """Record a tab as atun's. In an attached Chrome the gate and pointer are set on it alone."""
+        if page in self._mine:
+            return page
+        self._mine.append(page)
+        if self._attached:
+            page.route("**/*", self._gate)
+            page.on("request", self._watch_redirect)
+            page.add_init_script(CURSOR_JS)
+            page.on("popup", self._own)
+        return page
+
+    def _pages(self) -> List[Any]:
+        """The tabs atun may list and drive: all of them in its own browser, only its own in an attached one."""
+        return [p for p in self._mine if not p.is_closed()] if self._attached else self._ctx.pages
+
+    def _dialog(self, dialog: Any) -> None:
+        """Playwright dismisses every dialog unless someone listens: dismiss ours, leave the user's on screen."""
+        if dialog.page in self._mine:
+            try:
+                dialog.dismiss()
+            except Exception:
+                pass
+
+    def _heartbeat(self, ex: Any) -> None:
+        """Playwright's sync API answers paused requests only while a call is running, so pages would freeze between atun's actions
+        (a person signing in by hand, a page still loading). Keep a short call running whenever nothing else is."""
+        def pump():
+            page = next((p for p in (self._pages() if self._ctx is not None else []) if not p.is_closed()), None)
+            if page is not None:
+                page.wait_for_timeout(100)
+        while not self._stop.wait(0.02):
+            try:
+                ex.submit(pump).result()
+            except RuntimeError:
+                return                                                  # the worker is shut down
+            except Exception:
+                self._stop.wait(0.5)
+
+    def _drop(self) -> None:
+        """Forget a browser that is gone or never started."""
+        self._stop.set()
+        self._stop = threading.Event()
+        try:
+            if self._pw is not None:
+                self._pw.stop()
+        except Exception:
+            pass
+        if self._guard is not None:
+            self._guard.close()
+        self._page = self._browser = self._pw = self._ctx = self._guard = None
+        self._mine = []
+        self._attached = False
+
+    def take_notice(self) -> str:
+        said, self._notice = self._notice, ""
+        return said
 
     def _adopt_new_tab(self, before: int) -> None:
         """A click may open a new tab (target=_blank, window.open): follow it like a person would."""
@@ -269,13 +419,16 @@ class BrowserSession:
             self._page.wait_for_timeout(250)                            # Playwright delivers the new page lazily
         except Exception:
             pass
-        pages = self._ctx.pages
+        pages = self._pages()
         if len(pages) > before:
-            self._page = pages[-1]
+            self._page = self._own(pages[-1])
             try:
                 self._page.wait_for_load_state("domcontentloaded", timeout=8000)
             except Exception:
                 pass
+            url = self._page.url                    # in an attached Chrome a popup's first request leaves before it can be gated: never show it
+            if self._attached and url.startswith("http") and not (self.local and is_local_host(url)) and (bad := self.check(url)):
+                self._violation = f"{url[:100]} ({bad})"
 
     def _gate(self, route) -> None:
         u = route.request.url
@@ -409,7 +562,7 @@ class BrowserSession:
 
     def click(self, selector: str = "", text: str = "") -> None:
         def go(p):
-            before = len(self._ctx.pages)
+            before = len(self._pages())
             loc = self._target(p, selector, text)
             if self._glide_to(p, loc):
                 p.mouse.click(self._mx, self._my)                       # a real mouse click at the pointer
@@ -430,7 +583,7 @@ class BrowserSession:
         def go(p):
             self._glide(p, x, y)
             if click:
-                before = len(self._ctx.pages)
+                before = len(self._pages())
                 p.mouse.click(x, y)
                 self._adopt_new_tab(before)
                 self._settle(self._page)
@@ -585,15 +738,14 @@ class BrowserSession:
 
     def tabs(self) -> List[list]:
         def go(p):
-            return [[i, t.title()[:60], t.url, t is self._page] for i, t in enumerate(self._ctx.pages, 1)]
+            return [[i, t.title()[:60], t.url, t is self._page] for i, t in enumerate(self._pages(), 1)]
         return self._do(go)
 
     def new_tab(self, url: str = "") -> None:
         self.local = is_local_host(url) if url else self.local
 
         def go(p):
-            self._page = self._ctx.new_page()
-            self._mine.append(self._page)
+            self._page = self._own(self._ctx.new_page())
             if url:
                 self._page.goto(url, wait_until="domcontentloaded")
                 self._settle(self._page)
@@ -601,7 +753,7 @@ class BrowserSession:
 
     def switch_tab(self, index: int) -> None:
         def go(p):
-            pages = self._ctx.pages
+            pages = self._pages()
             if not 1 <= index <= len(pages):
                 raise ValueError(f"no tab {index}; there are {len(pages)}")
             self._page = pages[index - 1]
@@ -610,9 +762,9 @@ class BrowserSession:
 
     def close_tab(self) -> None:
         def go(p):
-            if len(self._ctx.pages) > 1:
+            if len(self._pages()) > 1:
                 p.close()
-                self._page = self._ctx.pages[-1]
+                self._page = self._pages()[-1]
         self._do(go)
 
     def type(self, selector: str, text: str, submit: bool = False) -> None:
@@ -628,19 +780,22 @@ class BrowserSession:
             else:
                 loc.press_sequentially(text, delay=40)                      # real key events: sites like Google ignore a bare fill()
             if submit:
-                before = p.url
+                before, count = p.url, len(self._pages())
                 loc.press("Enter")
                 try:
                     p.wait_for_url(lambda u: u != before, timeout=6000)  # a search may swap the page or just its content
                 except Exception:
                     pass
-                self._settle(p)
+                self._adopt_new_tab(count)
+                self._settle(self._page)
         self._do(go)
 
     def press(self, key: str) -> None:
         def go(p):
+            before = len(self._pages())
             p.keyboard.press(key)
-            self._settle(p)
+            self._adopt_new_tab(before)
+            self._settle(self._page)
         self._do(go)
 
     def scroll(self, amount: int) -> None:
@@ -669,6 +824,7 @@ class BrowserSession:
         ex, self._ex = self._ex, None
         if ex is None:
             return
+        self._stop.set()
 
         def shut():
             if self._attached:                                          # attached to the user's Chrome: close our tabs, then only disconnect

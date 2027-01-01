@@ -14,6 +14,7 @@ Front matter (all optional; anything you set beats the template):
     look:     clean | minimal | sharp | bold                                                     chart style;  flow: rounded | sharp | pill | outline (`::: flow look=outline`)
 
 `cover: true` keeps the template's cover; `cover: false` removes it. No dependencies: richdoc.py imports this, never the other way round."""
+import re
 from typing import Any, Dict, List
 
 AXES: Dict[str, tuple] = {
@@ -55,6 +56,24 @@ TEMPLATES: Dict[str, Dict[str, str]] = {
 
 def _clean(value: Any) -> str:
     return str(value).strip().lower() if value is not None else ""
+
+
+HEX = re.compile(r"#[0-9a-f]{6}")
+
+
+def brand(meta: dict, theme: Dict[str, str]) -> Dict[str, str]:
+    """`theme` with the document's own colours: color: "#rrggbb" replaces the primary one (and the dark and tint shades made from it),
+    accent: "#rrggbb" the second one."""
+    out = dict(theme)
+    color, accent = _clean(meta.get("color")), _clean(meta.get("accent"))
+    if HEX.fullmatch(color):
+        rgb = [int(color[i:i + 2], 16) for i in (1, 3, 5)]
+        out["primary"] = color.upper()
+        out["dark"] = "#" + "".join(f"{round(c * 0.5):02X}" for c in rgb)
+        out["tint"] = "#" + "".join(f"{round(c * 0.08 + 255 * 0.92):02X}" for c in rgb)
+    if HEX.fullmatch(accent):
+        out["accent"] = accent.upper()
+    return out
 
 
 def resolve(meta: dict, themes: Any = None) -> Dict[str, str]:
@@ -100,6 +119,9 @@ def problems(meta: dict, themes: Any = ()) -> List[str]:
     th = _clean(meta.get("theme"))
     if th and themes and th not in themes:
         out.append(f"unknown theme {th!r}: use {', '.join(themes)}")
+    for key in ("color", "accent"):
+        if _clean(meta.get(key)) and not HEX.fullmatch(_clean(meta.get(key))):
+            out.append(f"unknown {key} {_clean(meta.get(key))!r}: use a hex colour such as #1007A0")
     return out
 
 

@@ -54,6 +54,12 @@ class LoopDetector:
             self.nudged = True
             self.message = self.FAIL_NUDGE
             return "nudge"
+        if result.startswith("error: wrong arguments for"):           # a retry that works resets the counters above, so count these on their own
+            key = ("args", name, result.split(". ")[0])
+            n = self.fail_counts[key] = self.fail_counts.get(key, 0) + 1
+            if n in (3, 6):
+                self.message = self.ARGS_NUDGE.format(name=name, error=result.split(". Call it again")[0][:300])
+                return "nudge"
         denied = result.lstrip().startswith("DENIED")
         if denied and self.repeats >= 2 and not self.nudged:         # the same refused command twice: it will be refused every time
             self.nudged, self.message = True, self.DENIED_NUDGE
@@ -87,6 +93,8 @@ class LoopDetector:
                   "error output carefully: the cause is in it (a wrong path, a missing file, a wrong argument). Fix that cause, or stop "
                   "and report the failure to the user. If the user only asked you to test or check something, do not edit their "
                   "files to make it pass: report what fails and why.")
+    ARGS_NUDGE = ("[system notice] You have made the same mistake calling {name} several times: {error}. Every such call is wasted. "
+                  "Use exactly the parameter names it takes from now on.")
     DENIED_NUDGE = ("[system notice] That command is refused and will be refused EVERY time: stop trying it or variants of it. Do the part you can do without it, "
                     "and if it is really needed tell the user the exact command to run themselves, then carry on after they confirm.")
     AGAIN_NUDGE = ("[system notice] You already ran this exact step, more than once, and got the same result. You HAVE that information: do not run it or the "

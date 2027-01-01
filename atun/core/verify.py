@@ -3,6 +3,7 @@ trusting the model's summary. Syntax and lint of the changed files, the project'
 and a comparison between what the answer claims ("all tests pass") and what was actually observed.
 
 Modes (ATUN_VERIFY, /verify): off | fast (syntax, quick linters, tests with a time cap) | full (all linters, longer test cap)."""
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -11,6 +12,7 @@ from typing import Callable, List, Optional, Tuple
 from langchain_core.messages import BaseMessage
 
 from atun.code.diagnostics import diagnose
+from atun.code.repomap import SKIP_DIRS
 from atun.config import get_settings
 from atun.tools.files import syntax_check
 from atun.tools.shell import detect_test_command, exit_code, gated_run, project_dir, with_cd
@@ -65,6 +67,17 @@ def _outside_the_tested_code(rel: str) -> bool:
     return Path(rel).parts[0] in OUTSIDE_TESTED if len(Path(rel).parts) > 1 else False
 
 
+def _names_in(root: Path, limit: int = 50_000) -> set:
+    """The file names anywhere in the project: an answer often says `chart.png` for a file it made in a subfolder."""
+    names: set = set()
+    for _dir, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
+        names.update(files)
+        if len(names) >= limit:
+            break
+    return names
+
+
 def document_problems(sess, answer: str) -> List[str]:
     """Things wrong with the documents of the session: an output older than the source it was built from, and files the answer says were
     made that are not on disk (a summary that claims a PDF the tool never produced)."""
@@ -72,12 +85,18 @@ def document_problems(sess, answer: str) -> List[str]:
            for rel, src in sess.stale_documents()]
     root = Path(sess.root)
     missing: List[str] = []
+    anywhere: Optional[set] = None
     for line in (answer or "").splitlines():
         if not MADE.search(line):
             continue
         for name in DELIVERABLE.findall(line):
-            if "://" not in name and not (root / name).exists() and name not in missing:
-                missing.append(name)
+            if "://" in name or name in missing or (root / name).exists():
+                continue
+            if "/" not in name:
+                anywhere = _names_in(root) if anywhere is None else anywhere
+                if name in anywhere:
+                    continue
+            missing.append(name)
     if missing:
         out.append(f"the answer says {', '.join(missing[:4])} was made, but there is no such file: create it, or correct the answer")
     return out
