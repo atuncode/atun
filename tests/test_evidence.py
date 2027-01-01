@@ -115,3 +115,15 @@ def test_save_never_raises_when_the_state_dir_is_unwritable(tmp_path, monkeypatc
     root = tmp_path / "proj"
     root.mkdir()
     assert evidence.save(root, "nmap", ["nmap"], "10.0.0.5", 0, "out", []) is None
+
+
+def test_osv_severity_is_not_downgraded_by_an_unparsed_cvss_vector():
+    from atun.security import evidence
+    assert evidence.score_severity("CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H") is None
+    assert evidence.score_severity("not a score") is None
+    assert evidence.score_severity(9.1) == "critical"
+    assert evidence.score_severity("7.5") == "high"
+    doc = {"results": [{"packages": [{"package": {"name": "pkg"}, "vulnerabilities": [
+        {"id": "OSV-1", "database_specific": {"severity": "CRITICAL"}, "severity": [{"score": "CVSS:3.1/garbled"}]}]}]}]}
+    found = evidence._osv(__import__("json").dumps(doc), "t")
+    assert found[0].severity == "critical"

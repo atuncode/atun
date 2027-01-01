@@ -101,3 +101,57 @@ def test_both_models_are_listed_and_think_sets_the_effort(monkeypatch):
     monkeypatch.setenv("ATUN_DEEPSEEK_THINK", "off")
     reset_cache()
     assert get_llm("project").extra_body == {"thinking": {"type": "disabled"}}
+
+
+def test_an_unreadable_tool_call_is_reported_back_instead_of_vanishing():
+    from langchain_core.messages import HumanMessage
+
+    from atun.core.loop import AgentLoop
+    from tests.fakes import ScriptedLLM, say
+    broken = AIMessage(content="", invalid_tool_calls=[{"name": "read_file", "args": '{"path": ', "id": "x1", "error": "bad JSON", "type": "invalid_tool_call"}])
+    llm = ScriptedLLM([broken, say("done")])
+    res = AgentLoop(llm, [], "rules", budget_tokens=100000).run([HumanMessage(content="go")])
+    assert res.stop == "done" and "NOT run" in llm.seen[1][-1].content and "read_file" in llm.seen[1][-1].content
+    assert not any(getattr(m, "invalid_tool_calls", None) for m in llm.seen[1])
+
+
+def test_passing_api_failures_are_retried_and_others_are_not():
+    from langchain_core.messages import HumanMessage
+
+    from atun.core.loop import AgentLoop
+    from tests.fakes import ScriptedLLM, say
+
+    class Failed(Exception):
+        def __init__(self, status, text="x"):
+            super().__init__(text)
+            self.status_code = status
+
+    def fail(error):
+        def reply(messages):
+            raise error
+        return reply
+
+    for error, calls, stop in ((Failed(503), 2, "done"), (Failed(401), 1, "model_error"), (Failed(429, "insufficient balance"), 1, "model_error")):
+        llm = ScriptedLLM([fail(error), say("done")])
+        loop = AgentLoop(llm, [], "rules", budget_tokens=100000)
+        loop.retry_pause = 0.0
+        assert loop.run([HumanMessage(content="go")]).stop == stop and len(llm.seen) == calls
+    assert AgentLoop.is_transient(RuntimeError("peer closed connection without sending complete message body"))
+
+
+def test_compaction_asks_on_top_of_the_same_prefix_and_keeps_the_last_exchange(tmp_path, monkeypatch):
+    from langchain_core.messages import HumanMessage
+
+    from atun.config import get_settings
+    from atun.core.agent import ProjectAgent
+    from atun.runtime.session import Session
+    from tests.fakes import ScriptedLLM, say
+    monkeypatch.setenv("ATUN_PROVIDER", "deepseek")
+    assert get_settings().context_tokens == 1_000_000
+    llm = ScriptedLLM([say("the summary")])
+    agent = ProjectAgent(Session(root=tmp_path, mode="auto"), llm=llm)
+    agent.history = [HumanMessage(content="first"), AIMessage(content="did it"), HumanMessage(content="second"), AIMessage(content="did that")]
+    assert agent.compact() == "the summary"
+    sent = llm.seen[0]
+    assert sent[0].content == agent.system and [m.content for m in sent[1:5]] == ["first", "did it", "second", "did that"]
+    assert [m.content for m in agent.history[-2:]] == ["second", "did that"]

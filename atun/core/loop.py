@@ -97,6 +97,13 @@ class AgentLoop:
             except Exception:  # a broken progress display must never break the agent
                 self._progress = None
 
+    @staticmethod
+    def _unread_notice(invalid: list) -> str:
+        lines = [f"- {c.get('name') or 'unknown tool'}: {str(c.get('error') or 'the arguments are not valid JSON')[:200]} "
+                 f"(received: {str(c.get('args') or '')[:200]!r})" for c in invalid[:4]]
+        return ("[system notice] These tool calls were NOT run because their arguments could not be read:\n" + "\n".join(lines)
+                + "\nMake them again with valid JSON arguments.")
+
     # ------------------------------------------------------------------ one tool call
     def _run_tool(self, call: dict) -> str:
         tool = self.tools.get(call["name"])
@@ -131,6 +138,45 @@ class AgentLoop:
         "[system notice] Your tool call could not be read AGAIN. Now write at most ~30 lines per call, and keep stray angle-bracket tags (<div>, </x>, <T>) out of "
         "the call arguments: put such text in a SEPARATE small part, or describe it instead. Do not repeat the long call.")
 
+    TRANSIENT_STATUS = (408, 409, 429, 500, 502, 503, 504, 529)
+    TRANSIENT_TYPES = ("APIConnectionError", "APITimeoutError", "RemoteProtocolError", "ReadError", "ReadTimeout", "ConnectError", "ConnectTimeout")
+    TRANSIENT_HINTS = ("peer closed connection", "incomplete chunked read", "server disconnected")
+    TRANSIENT_TRIES = 3
+
+    @classmethod
+    def is_transient(cls, e: BaseException) -> bool:
+        """A failure that the same request may well not meet again. A local server's crash has its own path (CRASH_HINTS)."""
+        text = str(e).lower()
+        if "insufficient" in text or any(h in text for h in cls.CRASH_HINTS):
+            return False
+        status = getattr(e, "status_code", None)
+        if isinstance(status, int):
+            return status in cls.TRANSIENT_STATUS
+        return type(e).__name__ in cls.TRANSIENT_TYPES or any(h in text for h in cls.TRANSIENT_HINTS)
+
+    def _retry_transient(self, prepared: List[BaseMessage], error: Exception):
+        for n in range(1, self.TRANSIENT_TRIES + 1):
+            headers = getattr(getattr(error, "response", None), "headers", None) or {}
+            try:
+                asked = float(headers.get("retry-after", 0))
+            except (TypeError, ValueError):
+                asked = 0.0
+            wait = min(60.0, max(asked, self.retry_pause * 2 ** (n - 2)))
+            if self.deadline is not None and time.time() + wait > self.deadline:
+                break
+            self._notify({"type": "retry", "reason": f"{type(error).__name__}: trying again in {wait:.0f}s ({n}/{self.TRANSIENT_TRIES})"})
+            until = time.time() + wait
+            while time.time() < until:
+                self._check_cancel()
+                time.sleep(max(0.0, min(0.2, until - time.time())))
+            try:
+                return self._call(prepared)
+            except Exception as e:
+                if not self.is_transient(e):
+                    raise
+                error = e
+        raise error
+
     @classmethod
     def is_repetition(cls, e: BaseException) -> bool:
         return any(h in str(e).lower() for h in cls.REPEAT_HINTS)
@@ -161,7 +207,8 @@ class AgentLoop:
                 self._notify({"type": "model_tokens", "text_chars": text_chars, "think_chars": think_chars})
         if acc is None:
             raise RuntimeError("the model returned nothing")
-        return AIMessage(content=acc.content, tool_calls=list(getattr(acc, "tool_calls", None) or []), usage_metadata=getattr(acc, "usage_metadata", None),
+        return AIMessage(content=acc.content, tool_calls=list(getattr(acc, "tool_calls", None) or []),
+                         invalid_tool_calls=list(getattr(acc, "invalid_tool_calls", None) or []), usage_metadata=getattr(acc, "usage_metadata", None),
                          additional_kwargs=getattr(acc, "additional_kwargs", {}) or {}, response_metadata=getattr(acc, "response_metadata", {}) or {})
 
     def _invoke(self, messages: List[BaseMessage]):
@@ -194,6 +241,8 @@ class AgentLoop:
             if self.is_repetition(e):                        # retrying the SAME request would loop again: say what went wrong and ask for a different answer
                 self._notify({"type": "retry", "reason": "the model got stuck repeating itself; asking it to answer differently"})
                 return self._call(prepared + [HumanMessage(content=self.REPEAT_NUDGE)])
+            if self.is_transient(e):
+                return self._retry_transient(prepared, e)
             if not any(h in str(e).lower() for h in self.CRASH_HINTS):
                 raise
             self._notify({"type": "retry", "reason": "the model server restarted; retrying once"})
@@ -266,6 +315,7 @@ class AgentLoop:
         recent_bad: List[bool] = []                          # was each of the latest tool results a failure? (the detector resets its own count when it nudges)
         asked_halt = False
         wrote_extended = False
+        bad_calls = 0
         asked_summary, nudges, total_nudges, calls_at_nudge, cutoffs, asked_budget_summary, asked_step_summary = False, 0, 0, 0, 0, False, False
         answer_prefix = ""                                   # the part of a long answer written before a cut-off: the continuation is appended to it
         kept = ""                                           # the last real answer text: a later empty or one-word reply must not replace it
@@ -341,11 +391,23 @@ class AgentLoop:
                     self.emit(f"(recovered {len(calls)} tool call(s) written as text)")
             for c in calls:
                 c.setdefault("id", f"call-{uuid.uuid4().hex[:8]}")
+            unread = ""
+            if getattr(ai, "invalid_tool_calls", None) and not self._was_cut_off(ai):      # arguments that are not valid JSON: the call must not vanish
+                unread = self._unread_notice(ai.invalid_tool_calls)
+                # it leaves the history: sent back, it would be a call with no result, which providers reject
+                extra = {k: v for k, v in ai.additional_kwargs.items() if k != "tool_calls"}
+                ai = AIMessage(content=ai.content or ("" if calls else "(a tool call that could not be read)"), tool_calls=calls,
+                               additional_kwargs=extra, response_metadata=ai.response_metadata, usage_metadata=ai.usage_metadata)
             if calls:
                 answer_prefix = ""                           # it went on working: the half-written answer is superseded
             res.messages.append(ai)
             if calls and text.strip():                       # what it says next to a tool call (the user can be told what it is up to)
                 self._notify({"type": "assistant_text", "text": text.strip()})
+            if unread and not calls and bad_calls < 3:
+                bad_calls += 1
+                self._notify({"type": "retry", "reason": f"the model's tool call had unreadable arguments: asking again ({bad_calls}/3)"})
+                res.messages.append(HumanMessage(content=unread))
+                continue
             if not calls:
                 visible = re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
                 cut = self._was_cut_off(ai)
@@ -440,6 +502,8 @@ class AgentLoop:
                 verdict = "halt" if "halt" in (seen_now, verdict) else seen_now or verdict
                 recent_bad = (recent_bad + [out.lstrip().startswith(("error", "DENIED", "USER DECLINED", "REFUSED"))])[-6:]
                 self._check_cancel()                         # stop here, AFTER this tool's result is recorded: finished work is never thrown away
+            if unread:                                       # after the results, so that every call stays next to its own
+                res.messages.append(HumanMessage(content=unread))
             self._rebind()                                   # tools loaded by tool_search become callable from the next model call
             if self.on_step is not None:
                 try:

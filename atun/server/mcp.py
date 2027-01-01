@@ -28,7 +28,7 @@ def project_agent(task: str, root: str, plan_only: bool = True, allow_mutating: 
     """Run the coding agent on a project directory. Defaults to read-only analysis/proposal; set plan_only=false
     to let it edit files and run safe commands. Mutating shell/cloud commands are denied unless allow_mutating."""
     sess = Session(root=Path(root).expanduser().resolve(), plan_only=plan_only, allow_mutating=allow_mutating)
-    return ProjectAgent(sess).ask(task)
+    return ProjectAgent(sess).ask(task, typed=task)
 
 
 def main():

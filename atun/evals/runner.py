@@ -80,7 +80,7 @@ def run_task(task: Task, llm: Any = None, on_event: Optional[Callable[[str], Non
             r = agent.fix_loop(task.test_cmd, max_iters=task.max_iters, on_event=on_event)
             iterations = r["iterations"]
         else:
-            agent.ask(task.prompt, on_event=on_event)
+            agent.ask(task.prompt, on_event=on_event, typed=task.prompt)
         if (task.dir / "hidden").is_dir():
             shutil.copytree(task.dir / "hidden", work, dirs_exist_ok=True)
         try:

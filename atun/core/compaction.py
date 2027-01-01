@@ -46,6 +46,34 @@ def should_compact(history: List[BaseMessage], system_chars: int, budget_tokens:
     return len(history) > 4 and estimate_tokens(history) + int(system_chars / 3.5) > AUTO_THRESHOLD * budget_tokens
 
 
+IN_PLACE = """[system notice, not from the user] Stop working and do not call any tool. Summarize the conversation above in at most 450 words, using these headings:
+Goal; Decisions made; Documents and files made (exact paths, what each contains, which file it was built from); Commands/tests run and their results; Current state; Open problems; Next steps.
+Keep the user's own requirements and corrections as they were worded.
+{focus}
+Files edited through atun's tools so far: {files}"""
+TAIL_TOKENS = 20000             # the last exchange is kept word for word when it is no longer than this
+
+
+def summarize_in_place(llm: Any, tools: list, prefix: List[BaseMessage], edited_files: List[str], focus: str = "", wire: Any = None) -> str:
+    """Ask for the summary on top of the very request the agent has been sending (same system prompt, tools and messages), so the provider
+    bills almost all of it as cached. '' when no usable answer comes back: the caller then summarizes a transcript instead."""
+    ask = HumanMessage(content=IN_PLACE.format(focus=f"Pay particular attention to: {focus}\n" if focus else "",
+                                               files=", ".join(sorted(set(edited_files))) or "(none)"))
+    messages = (wire(prefix) if wire else prefix) + [ask]
+    try:
+        reply = (llm.bind_tools(tools) if tools else llm).invoke(messages)
+    except Exception:
+        return ""
+    return "" if getattr(reply, "tool_calls", None) else text_of(reply.content).strip()
+
+
+def recent_tail(history: List[BaseMessage]) -> List[BaseMessage]:
+    """The messages of the last exchange, from the user's request on; [] when there is none or it is too long to carry."""
+    start = next((i for i in range(len(history) - 1, -1, -1) if history[i].type == "human"), -1)
+    tail = history[start:] if start > 0 else []
+    return tail if tail and estimate_tokens(tail) <= TAIL_TOKENS else []
+
+
 def summarize(llm: Any, history: List[BaseMessage], edited_files: List[str], focus: str = "") -> str:
     prompt = PROMPT.format(focus=f"Pay particular attention to: {focus}\n" if focus else "",
                            files=", ".join(sorted(set(edited_files))) or "(none)",

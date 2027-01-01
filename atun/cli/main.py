@@ -196,7 +196,7 @@ def main(argv=None):
         ensure_ready(lambda m: print(f"[atun] {m}", file=sys.stderr))
         sess = Session(root=Path(a.dir or ".").resolve(), plan_only=not a.auto and a.mode in (None, "manual"),
                        mode="auto" if a.auto else (a.mode or "manual"), on_event=lambda m: print(f"[atun] {m}", file=sys.stderr))
-        print(ProjectAgent(sess).ask(a.question, on_event=lambda m: print(f"[atun] {m}", file=sys.stderr)))
+        print(ProjectAgent(sess).ask(a.question, typed=a.question, on_event=lambda m: print(f"[atun] {m}", file=sys.stderr)))
         return 0
     if a.cmd == "exec":
         from atun.code.languages import by_extension

@@ -35,7 +35,7 @@ from atun.tools.web import make_web_tools
 ORDER = ["repo_map", "kb", "find_symbol", "glob", "list_dir", "read_file", "search", "edit_file", "replace_lines",
          "multi_edit", "apply_patch", "write_file", "format_code", "diagnose_file", "undo_last_edit", "run_tests", "run_shell", "run_code", "ask_model", "bg_start", "bg_logs", "bg_status", "bg_stop",
          "http_check", "todo_write", "todo_read", "remember", "web", "browse", "browse_save", "browser", "fetch_file", "image_read", "git", "cloud", "doc_read", "doc_write", "sql", "deps", "diagram", "aws_icons",
-         "security_scope", "recon", "exploit", "sast_scan", "secret_scan", "dep_scan", "cve", "skill_create", "ask_user", "delegate", "skill"]
+         "security_scope", "recon", "exploit", "sast_scan", "secret_scan", "dep_scan", "security_report", "cve", "skill_create", "ask_user", "delegate", "skill"]
 
 
 def make_tools(sess: Session) -> list:
@@ -61,14 +61,15 @@ DEFERRED = {
     "diagnose_file": "linters / type checkers on a file",
     "bg_start": "start a server or long process", "bg_logs": "read a background process's output",
     "bg_status": "list background processes", "bg_stop": "stop a background process", "http_check": "call a URL and show the response",
-    "todo_read": "show the task list", "remember": "save a durable note about this project", "web": "search the internet, read pages, GitHub issues, StackOverflow",
-    "browse": "scrape a page with a real browser (JavaScript, CSS selectors, the page's API calls)", "browse_save": "save a scraped page as pdf, png, html, md, json, csv or docx",
+    "todo_read": "show the task list", "remember": "save a durable note about this project", "web": "search the internet, read pages, GitHub/StackOverflow",
+    "browse": "scrape a page with a real browser (JS, CSS selectors, the page's API calls)", "browse_save": "save a scraped page as pdf, png, html, md, json, csv or docx",
     "browser": "a visible browser window you drive: open, click, type, scroll, read, extract, screenshot (JavaScript sites, logins, forms)",
-    "fetch_file": "download a file from a URL", "image_read": "read an image or screenshot (OCR, vision)", "git": "status, diff, log, blame, commit, branches, PR", "cloud": "AWS/GCP/Azure/Terraform debugging: whoami, plan/state, logs, explain an error", "doc_read": "read Word, PDF, Excel, PowerPoint files",
-    "doc_write": "create docx, pdf, xlsx, html and other documents", "sql": "read-only queries on SQLite or CSV files", "deps": "outdated or vulnerable dependencies",
-    "diagram": "architecture / dependency / flow diagrams (AWS icons)", "aws_icons": "find official AWS icons", "delegate": "a read-only research sub-agent",
-    "security_scope": "authorize a scan target", "recon": "passive network/web scan (nmap, nikto...)", "exploit": "active scan/exploit (needs authorized target)",
+    "fetch_file": "download a file from a URL", "image_read": "read an image or screenshot (OCR, vision)", "git": "status, diff, log, blame, commit, branches, PR", "cloud": "AWS/GCP/Azure/Terraform: whoami, plan/state, logs, explain an error", "doc_read": "read Word/PDF/Excel/PowerPoint files",
+    "doc_write": "create docx, pdf, xlsx, html documents", "sql": "read-only queries on SQLite or CSV files", "deps": "outdated or vulnerable dependencies",
+    "diagram": "architecture/dependency/flow diagrams (AWS icons)", "aws_icons": "find official AWS icons", "delegate": "a read-only research sub-agent",
+    "security_scope": "authorize a scan target", "recon": "network/web recon (nmap, nikto...)", "exploit": "active scan/exploit (authorized target)",
     "sast_scan": "static code security scan", "secret_scan": "find secrets in code/history", "dep_scan": "dependency CVE scan",
+    "security_report": "coverage/findings/SARIF",
     "cve": "look up and reproduce CVEs",
     "skill_create": "create a skill (instructions, Python tools, commands)",
 }

@@ -113,7 +113,7 @@ def build_server(root: Path, allow_exec: bool, ask: Optional[Callable[..., Dict[
             on_agent(agent)
             if getattr(agent, "_remote_cancelled", False):               # cancelled before it ever started
                 return {"answer": "(cancelled before it started)", "session": agent.session_id}
-        answer = agent.ask(task)
+        answer = agent.ask(task, typed=task)
         sessions.save_session(agent)
         return {"answer": answer, "session": agent.session_id}
 

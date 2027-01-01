@@ -705,19 +705,19 @@ def repl(root: Optional[Path] = None, mode: Optional[str] = None, plan: bool = F
                 print(green("  ● left running in the background") + dim("  /status · /fg watch · /tell <instruction> · /stop · or just ask it things"))
                 return "detached"
 
-    def run_agent(text: str):
+    def run_agent(text: str, typed: Optional[str] = None):
         tr.begin_turn()
         turn["before"] = len(tr.steps)
         if not threaded:                                       # no terminal (scripts, tests): the turn runs right here
             try:
-                answer = working(agent.ask, text, on_event=say, verify=True)
+                answer = working(agent.ask, text, on_event=say, verify=True, typed=typed)
                 show_turn(answer)
             except (KeyboardInterrupt, Exception) as e:
                 show_failure(e)
             return
         status.start()
         agent.progress_callback = on_progress
-        job = jobs.start("turn", text[:80], lambda: agent.ask(text, on_event=say, verify=True), agent=agent)
+        job = jobs.start("turn", text[:80], lambda: agent.ask(text, on_event=say, verify=True, typed=typed), agent=agent)
         turn["job"] = job
         if dock.active and os.getenv("ATUN_LIVE_INPUT", "1") != "0":
             # The input box stays usable while it works: what you type is passed to it before its next step, its steps appear as they happen,
@@ -760,7 +760,7 @@ def repl(root: Optional[Path] = None, mode: Optional[str] = None, plan: bool = F
         sub = ProjectAgent(child, max_steps=agent.max_steps, llm=agent._llm, attach=False)
         if fork:
             sub.history = list(agent.history)     # inherits this conversation verbatim, then diverges: no further context is shared
-        job = jobs.start("agent", task[:80], lambda: sub.ask(task), agent=sub, name=name)
+        job = jobs.start("agent", task[:80], lambda: sub.ask(task, typed=task), agent=sub, name=name)
         who = f"troupe '{job.name}'" if job.name else f"background agent #{job.n}"
         print(green(f"  ● {who} started") + dim(f" (job #{job.n}){' · inherited this conversation' if fork else ''}: {task[:70]}"))
         print(dim("    " + ("read-only (you are in manual mode): it can investigate but not change anything" if read_only
@@ -1050,7 +1050,7 @@ def repl(root: Optional[Path] = None, mode: Optional[str] = None, plan: bool = F
             if looks_like_unknown_command(line):
                 print(red("unknown command; /help"))
                 continue
-            run_agent(with_file_hints(line, sess.cwd or sess.root))
+            run_agent(with_file_hints(line, sess.cwd or sess.root), typed=line)
             continue
         cmd, _, arg = line[1:].partition(" ")
         arg = arg.strip()
@@ -1574,7 +1574,7 @@ def repl(root: Optional[Path] = None, mode: Optional[str] = None, plan: bool = F
                 print(dim(f"  → sent to '{member.name}': it sees this before its next step"))
             elif member is not None and member.agent is not None:                      # finished: resume it with what it already knows
                 resumed, resumed_msg = member.agent, rest
-                jobs.start("agent", rest[:80], lambda resumed=resumed, resumed_msg=resumed_msg: resumed.ask(resumed_msg), agent=member.agent, name=member.name)
+                jobs.start("agent", rest[:80], lambda resumed=resumed, resumed_msg=resumed_msg: resumed.ask(resumed_msg, typed=resumed_msg), agent=member.agent, name=member.name)
                 print(dim(f"  → '{member.name}' is back on it (it keeps what it already knows) · /job to see the new answer"))
             else:
                 print(dim("  → sent: it sees this before its next step") if arg and agent.steer(arg) else dim("  nothing is running, or nothing to tell: /tell <instruction> · /tell <troupe-name> <message>"))
@@ -1603,7 +1603,7 @@ def repl(root: Optional[Path] = None, mode: Optional[str] = None, plan: bool = F
             else:
                 if sess.todos:                                   # show where the work stands before it carries on
                     session_event(todo_view(sess.todos))
-                run_agent(agent.resume_prompt(arg))
+                run_agent(agent.resume_prompt(arg), typed=arg or None)
         elif cmd == "restart":
             # the runtime starts over, the conversation stays: a fresh shell, fresh model clients, skills and tools re-read, the model server checked
             from atun.llm.factory import reset_cache as reset_llm
@@ -1741,6 +1741,6 @@ def repl(root: Optional[Path] = None, mode: Optional[str] = None, plan: bool = F
         else:
             if cmd in agent.userskills.commands:
                 skill_name, _desc, template = agent.userskills.commands[cmd]
-                run_agent(template.replace("$ARGUMENTS", arg).strip())           # the skill's prompt template, as if the user had typed it
+                run_agent(template.replace("$ARGUMENTS", arg).strip(), typed=arg)   # the template is a file's text: only the arguments were typed
             else:
                 print(red("unknown command; /help"))

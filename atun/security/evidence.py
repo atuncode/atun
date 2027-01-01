@@ -13,11 +13,12 @@ the directory name stays readable in a report. Nothing here decides whether a sc
 """
 import hashlib
 import json
+import os
 import re
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, Optional
 
 from atun.config import state_dir
 
@@ -40,6 +41,18 @@ def severity_of(raw: Any) -> str:
         # CVSS-style score
         return "critical" if raw >= 9 else "high" if raw >= 7 else "medium" if raw >= 4 else "low" if raw > 0 else "info"
     return _SEV_WORDS.get(str(raw or "").strip().lower(), "info")
+
+
+def score_severity(raw: Any) -> Optional[str]:
+    """A plain numeric CVSS score -> a severity word. None for anything else, a CVSS VECTOR string ("CVSS:3.1/AV:N/...") among them:
+    the vector has no score written in it (computing one needs the real CVSS base-score formula, not a guess), so the caller keeps
+    whatever severity word it already had instead of silently downgrading it to 'info'."""
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        return severity_of(raw)
+    try:
+        return severity_of(float(str(raw or "").strip()))
+    except ValueError:
+        return None
 
 
 @dataclass
@@ -200,7 +213,7 @@ def _osv(text: str, target: str) -> list[Finding]:
                 rule = str(v.get("id") or "osv")
                 sev = severity_of((v.get("database_specific") or {}).get("severity"))
                 for s in v.get("severity") or []:
-                    sev = severity_of(s.get("score"))
+                    sev = score_severity(s.get("score")) or sev
                     break
                 out.append(Finding(
                     id=_fid("osv-scanner", rule, pkg), tool="osv-scanner", severity=sev,
@@ -296,13 +309,21 @@ def evidence_dir(root: Path) -> Path:
     return state_dir() / "pentest" / engagement_of(root)
 
 
+def write_private(path: Path, text: str) -> None:
+    """Readable by the owner only: scan output names weaknesses of a real system."""
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(text)
+
+
 def save(root: Path, tool: str, argv: list[str], target: str, exit_code: int, output: str,
          findings: list[Finding] | None = None) -> Path | None:
     """Write the full raw output plus the normalized findings. Returns the file, or None if it could not be written (never raises:
     losing evidence must not lose the scan result the model is waiting for)."""
     try:
         d = evidence_dir(root)
-        d.mkdir(parents=True, exist_ok=True)
+        d.mkdir(parents=True, exist_ok=True, mode=0o700)
         stamp = time.strftime("%Y%m%dT%H%M%S")
         safe = re.sub(r"[^A-Za-z0-9_.-]", "_", tool)[:40]
         f = d / f"{stamp}-{safe}.json"
@@ -313,7 +334,7 @@ def save(root: Path, tool: str, argv: list[str], target: str, exit_code: int, ou
         rec = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "engagement": engagement_of(root), "tool": tool,
                "target": target, "argv": argv, "exit": exit_code, "output": output,
                "findings": [x.as_dict() for x in (findings or [])]}
-        f.write_text(json.dumps(rec, ensure_ascii=False, indent=1), encoding="utf-8")
+        write_private(f, json.dumps(rec, ensure_ascii=False, indent=1))
         return f
     except OSError:
         return None
@@ -332,7 +353,7 @@ def latest(root: Path, tool: str = "") -> list[Path]:
     d = evidence_dir(root)
     if not d.is_dir():
         return []
-    files = sorted(d.glob("*.json"), reverse=True)
+    files = sorted(d.glob("*.json"), key=lambda f: (f.name[:15], f.stat().st_mtime_ns), reverse=True)
     return [f for f in files if not tool or f"-{re.sub(r'[^A-Za-z0-9_.-]', '_', tool)[:40]}" in f.name]
 
 

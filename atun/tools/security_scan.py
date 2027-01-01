@@ -8,21 +8,25 @@ tools have no target/scope logic at all; they are bound by the project's ordinar
 Nothing here is gated by the general command classifier (permissions.py / run_shell): these are a distinct tool with its own rule, not shell
 commands a user could type by hand. Every recon/exploit call is logged (`sess.log`) with its target, tier and the tool used, whether or not it
 was allowed -- a refusal is logged too, so an attempted out-of-scope scan is on the record even though nothing ran."""
+import json
 import os
 import re
 import shlex
 import shutil
 import subprocess
+import threading
+import time
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
 from langchain_core.tools import tool
 
-from atun.runtime.session import Session
+from atun.runtime.session import Session, kill_group
 from atun.security import evidence, pentest
-from atun.security.redact import is_secret_file
+from atun.security.redact import is_secret_file, scrub_output
 from atun.tools.common import MAX_TOOL_CHARS
 from atun.tools.common import cut as _cut
+from atun.tools.security_report import make_report_tool
 
 TIMEOUT = 600          # a scan that runs longer than this is almost always misconfigured (wrong flags, wrong target range), not genuinely slow
 
@@ -30,22 +34,30 @@ TIMEOUT = 600          # a scan that runs longer than this is almost always misc
 _RECON: dict = {
     "nmap": ("nmap", lambda t, a: ["nmap", "-Pn", *(shlex.split(a) or ["-sV", "-T4"]), t]),
     "nikto": ("nikto", lambda t, a: ["nikto", "-h", t, *shlex.split(a)]),
-    "nuclei": ("nuclei", lambda t, a: ["nuclei", "-u", t, "-exclude-tags", "intrusive,dos,fuzz", *(shlex.split(a) or ["-severity", "info,low,medium,high,critical"])]),
+    "nuclei": ("nuclei", lambda t, a: ["nuclei", "-u", t, "-jsonl", "-silent", "-ni", "-rl", "50", "-c", "20", "-timeout", "10", "-retries", "1",
+                                       "-exclude-tags", "intrusive,dos,fuzz", *(shlex.split(a) or ["-severity", "info,low,medium,high,critical"])]),
     "gobuster": ("gobuster", lambda t, a: ["gobuster", "dir", "-u", t, *(shlex.split(a) or ["-w", "/usr/share/wordlists/dirb/common.txt"])]),
     "ffuf": ("ffuf", lambda t, a: ["ffuf", "-u", t.rstrip("/") + "/FUZZ", *(shlex.split(a) or ["-w", "/usr/share/wordlists/dirb/common.txt"])]),
     "whatweb": ("whatweb", lambda t, a: ["whatweb", t, *shlex.split(a)]),
     "zap-baseline": ("zap-baseline.py", lambda t, a: ["zap-baseline.py", "-t", t, *shlex.split(a)]),
     "testssl": ("testssl.sh", lambda t, a: ["testssl.sh", "--warnings", "batch", *shlex.split(a), t]),
+    "wafw00f": ("wafw00f", lambda t, a: ["wafw00f", t, *shlex.split(a)]),
+    "katana": ("katana", lambda t, a: ["katana", "-u", t, "-silent", "-fs", "fqdn", *(shlex.split(a) or ["-d", "2"])]),     # crawl stays on this host
 }
 _EXPLOIT: dict = {
     "sqlmap": ("sqlmap", lambda t, a: ["sqlmap", "-u", t, "--batch", *(shlex.split(a) or [])]),
     "zap-active": ("zap-full-scan.py", lambda t, a: ["zap-full-scan.py", "-t", t, *shlex.split(a)]),
-    "nmap-intrusive": ("nmap", lambda t, a: ["nmap", "-Pn", "-A", "--script", a or "vuln", t]),
-    "nuclei": ("nuclei", lambda t, a: ["nuclei", "-u", t, *shlex.split(a)]),
+    "nmap-intrusive": ("nmap", lambda t, a: ["nmap", "-Pn", "-A", "--script", f"({' or '.join((a or 'vuln').split(','))}) and not (dos or http-slowloris*)",
+                                              "--stats-every", "10s", "--host-timeout", "9m", "-n", "--max-retries", "1", t]),
+    # no denial of service, no slowloris (very slow); progress lines; NMAP_SAFE_SCRIPTS below is the only thing that may replace "vuln" here
+    "nuclei": ("nuclei", lambda t, a: ["nuclei", "-u", t, "-jsonl", "-silent", "-ni", "-rl", "50", "-c", "20", "-timeout", "10", "-retries", "1",
+                                       "-exclude-tags", "dos", *shlex.split(a)]),       # never denial of service
 }
 _DEPS: dict = {
     "trivy": ("trivy", lambda p: ["trivy", "fs", "--scanners", "vuln,misconfig", "--format", "json", p]),
     "osv-scanner": ("osv-scanner", lambda p: ["osv-scanner", "scan", "source", "-r", "--format", "json", p]),
+    "retire": ("retire", lambda p: ["retire", "--path", p, "--outputformat", "json"]),
+    "govulncheck": ("govulncheck", lambda p: ["govulncheck", "-C", p, "./..."]),
 }
 
 # Only these flags reach a scanner. Anything else could add a second target, run scripts or write files, whatever the tier says.
@@ -60,6 +72,8 @@ _RECON_FLAGS: dict = {
     "whatweb": {"-v": _NONE, "--no-errors": _NONE},
     "zap-baseline": {"-m": _NUM, "-j": _NONE},
     "testssl": {"--fast": _NONE, "--quiet": _NONE, "-p": _NONE, "-U": _NONE, "-S": _NONE},
+    "wafw00f": {"-a": _NONE, "-v": _NONE},
+    "katana": {"-d": r"[1-5]", "-rl": _NUM, "-jc": _NONE},
 }
 _EXPLOIT_FLAGS: dict = {
     "sqlmap": {"--level": _NUM, "--risk": _NUM, "--dbs": _NONE, "--banner": _NONE, "--current-db": _NONE, "--current-user": _NONE,
@@ -72,15 +86,66 @@ _SAST: dict = {
     "bandit": ("bandit", lambda p: ["bandit", "-r", "-f", "json", p]),
 }
 _SECRETS: dict = {
-    "gitleaks": ("gitleaks", lambda p: ["gitleaks", "detect", "--no-git", "--source", p, "-f", "json", "-r", "/dev/stdout"]),
-    "trufflehog": ("trufflehog", lambda p: ["trufflehog", "filesystem", p, "--json"]),
+    "gitleaks": ("gitleaks", lambda p: ["gitleaks", "detect", "--no-git", "--redact", "--no-banner", "--source", p, "-f", "json", "-r", "/dev/stdout"]),
+    "trufflehog": ("trufflehog", lambda p: ["trufflehog", "filesystem", p, "--json", "--no-verification", "--no-update"]),
 }
+
+
+def _run_live(sess: Session, argv: List[str], cwd: Optional[Path]) -> Tuple[int, str]:
+    """Like _run, but each line is shown as it arrives and the user's stop (or the time limit) kills the whole process group."""
+    try:
+        p = subprocess.Popen(argv, cwd=str(cwd) if cwd else None, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             text=True, errors="replace", start_new_session=True)
+    except FileNotFoundError:
+        return -1, f"error: {argv[0]!r} is not installed (`atun doctor` shows how to install the security tools)"
+    except OSError as e:
+        return -1, f"error: {type(e).__name__}: {e}"
+    out: List[str] = []
+    log: List[str] = []
+
+    def read(stream, into: List[str]) -> None:
+        for line in stream:
+            into.append(line)
+            sess.progress({"type": "tool_output", "line": line.rstrip("\n")})
+
+    readers = [threading.Thread(target=read, args=a, daemon=True) for a in ((p.stdout, out), (p.stderr, log))]
+    sess.foreground.add(p)
+    note = ""
+    try:
+        for r in readers:
+            r.start()
+        end = time.monotonic() + TIMEOUT
+        while p.poll() is None:
+            if time.monotonic() > end:
+                note = f"\n[timeout after {TIMEOUT}s: the scan was stopped; what it printed until then is above]"
+                kill_group(p)
+                break
+            time.sleep(0.2)
+        p.wait()
+        for r in readers:
+            r.join(5)
+    except BaseException:                  # Ctrl+C: never leave a scan running against a target
+        kill_group(p)
+        raise
+    finally:
+        sess.foreground.discard(p)
+    if p.pid in sess.stopped:
+        sess.stopped.discard(p.pid)
+        note = "\n[stopped by the user; the output is incomplete]"
+    text, errors = "".join(out), "".join(log)
+    if argv[0] == "gitleaks" and text.lstrip().startswith("["):
+        errors = ""
+    return (-1 if note else p.returncode), text + (("\n" + errors) if errors else "") + note
 
 
 def _run(argv: List[str], cwd: Optional[Path] = None, run: Callable = subprocess.run) -> Tuple[int, str]:
     try:
         r = run(argv, cwd=str(cwd) if cwd else None, capture_output=True, text=True, timeout=TIMEOUT)
-        return r.returncode, (r.stdout or "") + (("\n" + r.stderr) if r.stderr else "")
+        out = r.stdout or ""
+        log = r.stderr or ""
+        if argv[0] == "gitleaks" and out.lstrip().startswith("["):      # its log lines after the JSON would stop the results being read
+            log = ""
+        return r.returncode, out + (("\n" + log) if log else "")
     except subprocess.TimeoutExpired:
         return -1, f"[timeout after {TIMEOUT}s]"
     except FileNotFoundError:
@@ -89,9 +154,23 @@ def _run(argv: List[str], cwd: Optional[Path] = None, run: Callable = subprocess
         return -1, f"error: {type(e).__name__}: {e}"
 
 
+_SECRET_KEYS = ("Secret", "Match", "Raw", "RawV2")
+
+
+def _mask_secrets(tool: str, out: str, target: str) -> str:
+    """The scanner's output without the secrets it found: a report must not become a second copy of them."""
+    if tool in _SECRETS:
+        found = evidence.normalize(tool, out, target)
+        values = {str(f.raw.get(k) or "") for f in found for k in _SECRET_KEYS}
+        for v in sorted((v for v in values if len(v) >= 6), key=len, reverse=True):
+            out = out.replace(json.dumps(v)[1:-1], "[redacted]").replace(v, "[redacted]")
+    return scrub_output(out)
+
+
 def _report(sess: Session, tool: str, argv: List[str], target: str, code: int, out: str) -> str:
     """Save the full output as evidence, then return a normalized, severity-sorted finding list for the model (the raw text is on disk,
     not in the context window). Falls back to the old truncated text if the evidence file could not be written."""
+    out = _mask_secrets(tool, out, target)
     findings = evidence.sort_findings(evidence.normalize(tool, out, target))
     path = evidence.save(sess.root, tool, argv, target, code, out, findings)
     if path is None:
@@ -102,6 +181,46 @@ def _report(sess: Session, tool: str, argv: List[str], target: str, code: int, o
     if len(findings) > 40:
         lines.append(f"...and {len(findings) - 40} more in the evidence file")
     return "\n".join(lines)
+
+
+NMAP_SAFE_SCRIPTS = {"vuln", "safe", "default", "version", "auth", "discovery"}       # never "all", "brute", "external", "broadcast", "exploit", "dos", "fuzzer"
+CAPS = {  # flag -> the most atun ever sends, whatever the model asked for; never a network/compute burden a passing grade does not need
+    "-rate-limit": 150, "-rate": 200, "-t": 40, "--threads": 5, "--top-ports": 5000, "-rl": 150,
+}
+MAX_CIDR_HOSTS = 256          # a recon/exploit target wider than a /24 is a network sweep, not a scan of one system
+
+
+def clamp_flags(flags: str) -> str:
+    """Numbers above CAPS are brought down to the cap; the flag stays, so the call still runs instead of being refused over a big number."""
+    try:
+        words = shlex.split(flags)
+    except ValueError:
+        return flags
+    out, i = [], 0
+    while i < len(words):
+        out.append(words[i])
+        name, eq, value = words[i].partition("=")
+        cap = CAPS.get(name)
+        if cap is not None:
+            target = value if eq else (words[i + 1] if i + 1 < len(words) else "")
+            if target.isdigit() and int(target) > cap:
+                fixed = f"{name}={cap}" if eq else str(cap)
+                if eq:
+                    out[-1] = fixed
+                elif i + 1 < len(words):
+                    i += 1
+                    out.append(fixed)
+        i += 1
+    return " ".join(out)
+
+
+def cidr_too_wide(target: str) -> bool:
+    import ipaddress
+    try:
+        net = ipaddress.ip_network(target, strict=False)
+    except ValueError:
+        return False
+    return net.num_addresses > MAX_CIDR_HOSTS
 
 
 def check_flags(sess: Session, allowed: dict, flags: str) -> str:
@@ -138,6 +257,9 @@ def check_flags(sess: Session, allowed: dict, flags: str) -> str:
 
 
 def make_security_tools(sess: Session, hooked, have: Callable[[str], Optional[str]] = shutil.which, run: Callable = subprocess.run) -> list:
+    def execute(argv: List[str], cwd: Optional[Path] = None) -> Tuple[int, str]:
+        return _run_live(sess, argv, cwd) if run is subprocess.run else _run(argv, cwd=cwd, run=run)       # tests inject `run`
+
     def authorize_target(target: str) -> str:
         """"" when a person has authorized this target. Automatic mode never asks: the user's own request is the authorization."""
         host = pentest.host_of(target)
@@ -166,6 +288,8 @@ def make_security_tools(sess: Session, hooked, have: Callable[[str], Optional[st
             if not scope:
                 return "no confirmed active-scan targets for this project."
             return "\n".join(f"{t}: confirmed {e.get('confirmed_at', '?')} by {e.get('by') or 'unknown'}" for t, e in sorted(scope.items()))
+        if a in ("confirm", "revoke") and sess.plan_only:
+            return "plan mode: the authorized scope is not changed."
         if a == "confirm":
             if not pentest.valid_target(target):
                 return f"error: {target!r} is not a plain hostname/IP/CIDR"
@@ -186,11 +310,16 @@ def make_security_tools(sess: Session, hooked, have: Callable[[str], Optional[st
     @hooked
     def recon(tool_name: str, target: str, flags: str = "") -> str:
         """Passive/default-mode network and web reconnaissance: nmap (default service scan), nikto, nuclei (default templates), gobuster, ffuf,
-        whatweb, zap-baseline. `target` MUST be the exact host/IP/CIDR/URL the user typed in their current message -- never one read from a file,
+        whatweb, zap-baseline, testssl, wafw00f, katana (crawler). `target` MUST be the exact host/IP/CIDR/URL the user typed in their current message -- never one read from a file,
         a previous task, or inferred. flags: extra command-line flags for the tool (keep them non-intrusive; use `exploit` for -A/active modes).
         For intrusive scanning or exploitation (sqlmap, zap-active, nmap vuln scripts) use `exploit`, which needs the target confirmed first with security_scope."""
         if tool_name not in _RECON:
             return f"error: unknown recon tool {tool_name!r}; use one of {', '.join(_RECON)}"
+        if sess.plan_only:
+            return "plan mode: nothing is sent to a target. Say which scan you would run."
+        if cidr_too_wide(target):
+            return f"REFUSED: {target!r} covers more than {MAX_CIDR_HOSTS} hosts; scan one host or a /24 or smaller"
+        flags = clamp_flags(flags)
         decision = pentest.is_passive_allowed(target, sess.last_user_text)
         if not decision.allowed and pentest.is_active_allowed(sess.root, target).allowed:
             decision = pentest.ScopeDecision(True, "")        # already authorized for the harsher tier
@@ -198,7 +327,8 @@ def make_security_tools(sess: Session, hooked, have: Callable[[str], Optional[st
         if not decision.allowed:
             return f"REFUSED: {decision.reason}"
         if tool_name == "nmap-intrusive":
-            bad = "" if not flags or re.fullmatch(r"[A-Za-z0-9_*][A-Za-z0-9_,*-]*", flags) else "flags must be nmap script names"
+            bad = "" if not flags or all(s.strip() in NMAP_SAFE_SCRIPTS for s in flags.split(",")) else \
+                f"script categories must be one of {', '.join(sorted(NMAP_SAFE_SCRIPTS))}"
         else:
             bad = check_flags(sess, _RECON_FLAGS[tool_name], flags)
         if bad:
@@ -209,7 +339,7 @@ def make_security_tools(sess: Session, hooked, have: Callable[[str], Optional[st
         if tool_name.startswith("nmap"):                      # nmap takes a host, not a URL
             target = pentest.host_of(target)
         argv = build(target, flags)
-        code, out = _run(argv, run=run)
+        code, out = execute(argv)
         return _report(sess, tool_name, argv, target, code, out)
 
     @tool
@@ -220,12 +350,28 @@ def make_security_tools(sess: Session, hooked, have: Callable[[str], Optional[st
         confirmed, every call against that target runs without asking again, including in later sessions (a recurring engagement)."""
         if tool_name not in _EXPLOIT:
             return f"error: unknown exploit tool {tool_name!r}; use one of {', '.join(_EXPLOIT)}"
+        if sess.plan_only:
+            return "plan mode: nothing is sent to a target. Say which scan you would run."
+        if cidr_too_wide(target):
+            return f"REFUSED: {target!r} covers more than {MAX_CIDR_HOSTS} hosts; scan one host or a /24 or smaller"
+        flags = clamp_flags(flags)
+        if tool_name == "sqlmap":
+            words = shlex.split(flags)
+            risk = ""
+            for i, w in enumerate(words):
+                name, eq, value = w.partition("=")
+                if name == "--risk":
+                    risk = value if eq else (words[i + 1] if i + 1 < len(words) else "")
+                    break
+            if risk and risk not in ("1",):
+                return "REFUSED: --risk above 1 can modify data (OR-based tests on UPDATE/DELETE); re-run with --risk 1 or ask the user to raise it first"
         decision = pentest.is_active_allowed(sess.root, target)
         sess.log("pentest.exploit", tool=tool_name, target=target, tier="active", allowed=decision.allowed)
         if not decision.allowed:
             return f"REFUSED: {decision.reason}"
         if tool_name == "nmap-intrusive":
-            bad = "" if not flags or re.fullmatch(r"[A-Za-z0-9_*][A-Za-z0-9_,*-]*", flags) else "flags must be nmap script names"
+            bad = "" if not flags or all(s.strip() in NMAP_SAFE_SCRIPTS for s in flags.split(",")) else \
+                f"script categories must be one of {', '.join(sorted(NMAP_SAFE_SCRIPTS))}"
         else:
             bad = check_flags(sess, _EXPLOIT_FLAGS[tool_name], flags)
         if bad:
@@ -236,7 +382,7 @@ def make_security_tools(sess: Session, hooked, have: Callable[[str], Optional[st
         if tool_name.startswith("nmap"):                      # nmap takes a host, not a URL
             target = pentest.host_of(target)
         argv = build(target, flags)
-        code, out = _run(argv, run=run)
+        code, out = execute(argv)
         return _report(sess, tool_name, argv, target, code, out)
 
     @tool
@@ -254,7 +400,7 @@ def make_security_tools(sess: Session, hooked, have: Callable[[str], Optional[st
         if not have(binary):
             return f"error: {binary!r} is not installed (`atun doctor` shows how to install it)"
         argv = build(str(p))
-        code, out = _run(argv, cwd=sess.root, run=run)
+        code, out = execute(argv, sess.root)
         sess.log("pentest.sast", tool=tool_name, path=path)
         return _report(sess, tool_name, argv, path, code, out)
 
@@ -273,14 +419,20 @@ def make_security_tools(sess: Session, hooked, have: Callable[[str], Optional[st
         if not have(binary):
             return f"error: {binary!r} is not installed (`atun doctor` shows how to install it)"
         argv = build(str(p))
-        code, out = _run(argv, cwd=sess.root, run=run)
+        code, out = execute(argv, sess.root)
+        if tool_name == "gitleaks" and (p / ".git").exists():      # --no-git reads the files as they are: the history is a second pass
+            hcode, history = execute([a for a in argv if a != "--no-git"], sess.root)
+            try:
+                out, code = json.dumps(json.loads(out) + json.loads(history), indent=1), max(code, hcode)
+            except (ValueError, TypeError):
+                out += "\n[git history]\n" + history
         sess.log("pentest.secret_scan", tool=tool_name, path=path)
         return _report(sess, tool_name, argv, path, code, out)
 
     @tool
     @hooked
     def dep_scan(path: str = ".", tool_name: str = "trivy") -> str:
-        """Scan the project's dependencies for known CVEs: trivy (also IaC misconfigurations) or osv-scanner. Returns JSON; then use `cve`
+        """Scan the project's dependencies for known CVEs: trivy (also IaC misconfigurations), osv-scanner, retire (JavaScript) or govulncheck (Go). Returns JSON; then use `cve`
         (lookup, reproduce) on the findings."""
         if tool_name not in _DEPS:
             return f"error: unknown dependency scanner {tool_name!r}; use one of {', '.join(_DEPS)}"
@@ -292,8 +444,8 @@ def make_security_tools(sess: Session, hooked, have: Callable[[str], Optional[st
         if not have(binary):
             return f"error: {binary!r} is not installed; `cve` with action=audit works without it"
         argv = build(str(p))
-        code, out = _run(argv, cwd=sess.root, run=run)
+        code, out = execute(argv, sess.root)
         sess.log("pentest.dep_scan", tool=tool_name, path=path)
         return _report(sess, tool_name, argv, path, code, out)
 
-    return [security_scope, recon, exploit, sast_scan, secret_scan, dep_scan]
+    return [security_scope, recon, exploit, sast_scan, secret_scan, dep_scan, make_report_tool(sess, hooked)]

@@ -13,7 +13,7 @@ from atun.config import get_settings
 from atun.core import compaction
 from atun.core.activity import describe_tool
 from atun.core.build import BuildMixin
-from atun.core.context import keep_request, text_of
+from atun.core.context import ContextGuard, keep_request, text_of
 from atun.core.contract import classify_request, contract_for, had_assistant_turn
 from atun.core.fixloop import FixLoopMixin
 from atun.core.loop import AgentLoop, LoopResult
@@ -242,6 +242,7 @@ class ProjectAgent(FixLoopMixin, BuildMixin):
         else:
             self._cancelled = True
         self.sess._close_shell()                          # kills the command in flight (a test run during verification, too)
+        self.sess.stop_running()                          # and a scanner, which does not run in the shell
         return True
 
     def side_answer(self, question: str, timeout: float = 75.0) -> str:
@@ -384,9 +385,16 @@ class ProjectAgent(FixLoopMixin, BuildMixin):
         """Summarize the conversation and continue from the summary. Returns the summary ('' if nothing to do)."""
         if len(self.history) < 2:
             return ""
-        summary = compaction.summarize(self._llm or get_llm("compact"), self.history,
-                                       [e[0] for e in self.sess.edits], focus)
-        self.history = compaction.compacted(summary, compaction.user_requests(self.history), self.sess.artifact_lines())
+        llm = self._llm or get_llm("compact")
+        edited = [str(e[0]) for e in self.sess.edits]
+        summary, tail = "", []
+        if cheap_prefix():                               # the provider caches a repeated prefix: ask on top of it
+            guard = ContextGuard(get_settings().context_tokens, keep_prefix=True)
+            prefix = guard.prepare([SystemMessage(content=self.system)] + self.history)
+            summary = compaction.summarize_in_place(llm, self.tools, prefix, edited, focus, wire_format())
+            tail = compaction.recent_tail(self.history)
+        summary = summary or compaction.summarize(llm, self.history, edited, focus)
+        self.history = compaction.compacted(summary, compaction.user_requests(self.history), self.sess.artifact_lines()) + tail
         self._context_pending = True                      # the overview went away with the old messages
         return summary
 
@@ -422,10 +430,15 @@ class ProjectAgent(FixLoopMixin, BuildMixin):
 
     # ------------------------------------------------------------------ one turn
     def ask(self, text: str, on_event: Optional[Callable[[str], None]] = None,
-            on_progress: Optional[Callable[[dict], None]] = None, verify: bool = False) -> str:
-        """One user turn. With verify=True (the interactive REPL) the controller then checks the work (see core/verify.py) and, when
+            on_progress: Optional[Callable[[dict], None]] = None, verify: bool = False, typed: Optional[str] = None) -> str:
+        """`typed`: the words a person really typed for this request, the only text a scan target may be read from. Never pass a prompt that
+        atun or the model wrote (delegation, fix loop, verifier feedback, skill template).
+
+        One user turn. With verify=True (the interactive REPL) the controller then checks the work (see core/verify.py) and, when
         it finds something broken, sends the findings back to the model ONCE; the report is in `last_verification`."""
         self._in_ask, self._cancelled = True, False
+        if typed is not None:
+            self.sess.last_user_text = typed
         try:
             return self._ask(text, on_event, on_progress, verify)
         finally:
@@ -485,7 +498,7 @@ class ProjectAgent(FixLoopMixin, BuildMixin):
     def _turn(self, text: str, on_event: Optional[Callable[[str], None]] = None,
               on_progress: Optional[Callable[[dict], None]] = None) -> str:
         emit = on_event or (lambda m: None)
-        self.sess.last_user_text = text                  # the raw words, before any hook/resume text is appended below: what a passive scan target must match
+        raw = text                                       # before any hook/resume text is appended below
         if (self.sess.todos and not text.startswith((RESUME_MARK, "The controller verified"))
                 and all(t.get("status") == "done" for t in self.sess.todos)):
             self.sess.todos.clear()                       # a finished checklist from the LAST task is not this new one's status: don't show it as if it were
@@ -507,6 +520,7 @@ class ProjectAgent(FixLoopMixin, BuildMixin):
             load_tool(self.sess, "image_read")             # a picture is mentioned: the model must be able to look at it, not guess its contents
         if re.search(r"\b(pentest|pen.test|nmap|nikto|nuclei|gobuster|ffuf|sqlmap|exploit|vulnerabilit|recon(naissance)?|attack surface|zap)\b", text, re.I):
             load_tool(self.sess, "recon")
+            load_tool(self.sess, "security_report")
         if re.search(r"\b(skills?)\b", text, re.I) and re.search(r"\b(create|make|write|build|add|new|crea|crear|haz|escribe)\b", text, re.I):
             load_tool(self.sess, "skill_create")           # asked to make a skill: the model must be able to, not hunt for the tool
         if re.search(r"\b(semgrep|bandit|sast|secret[s]? scan|gitleaks|trufflehog|hardcoded (key|secret|password|token))\b", text, re.I):
@@ -550,7 +564,7 @@ class ProjectAgent(FixLoopMixin, BuildMixin):
                 user_progress(ev)
         self.activity.begin(text if not text.startswith(RESUME_MARK) else "(continuing the previous task)")
         is_internal = text.startswith((RESUME_MARK, "The controller verified"))          # a resume or a verification round-trip is not the user talking
-        request_kind = "" if is_internal or not get_settings().answer_contract else classify_request(self.sess.last_user_text, had_assistant_turn(self.history))
+        request_kind = "" if is_internal or not get_settings().answer_contract else classify_request(raw, had_assistant_turn(self.history))
         loop = AgentLoop(llm, self.tools, self.system, budget_tokens=get_settings().context_tokens,
                          refresh=self._refresh_tools, autoload=lambda name: load_tool(self.sess, name),
                          max_steps=self.max_steps, emit=emit, progress=progress,

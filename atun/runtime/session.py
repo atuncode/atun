@@ -2,6 +2,7 @@
 import hashlib
 import os
 import shutil
+import signal
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -30,6 +31,17 @@ from atun.security.policy import MODE_ORDER, Policy, load_policy
 # somewhere else and reported success.
 NO_RELOCATE = (" Do NOT do it somewhere else instead (no other folder, no other path): tell the user what you could not do "
                "and ask how to proceed.")
+
+
+def kill_group(p: Any) -> None:
+    """The process and its children: a scanner that is a wrapper script (zap) would otherwise keep running."""
+    try:
+        if os.name == "posix":
+            os.killpg(p.pid, signal.SIGKILL)
+        else:
+            p.kill()
+    except (OSError, ProcessLookupError):
+        pass
 
 
 @dataclass
@@ -68,6 +80,8 @@ class Session:
     #                                                              the only thing security_scan's passive-scan gate may read a target against
     grants: Dict[str, Set[str]] = field(default_factory=dict)     # directory outside the project -> {"read", "write"}
     outside_open: bool = False                                    # "session"/"always" was answered: no more folder questions
+    foreground: Set[Any] = field(default_factory=set)             # Popen objects a tool is waiting on (see stop_running)
+    stopped: Set[int] = field(default_factory=set)                # pids of those the user stopped
     confirm_path: Optional[Callable[[List[Path], str, List[Path]], str]] = None   # (paths, why, what a session grant covers) -> once|session|always|deny
     model_call: Optional[Callable[[str, str, bool, int], str]] = None   # (prompt, system, json, max_tokens) -> text; set by the agent
     _seen: Dict[str, str] = field(default_factory=dict)          # path -> sha1 of the content the model last read or wrote
@@ -368,12 +382,19 @@ class Session:
             (self.tmpdir / "atun_llm.py").write_text(LLM_HELPER)
         return self._bridge
 
+    def stop_running(self) -> None:
+        """Kill the programs a tool is waiting on outside the shell (scanners), with everything they started."""
+        for p in list(self.foreground):
+            self.stopped.add(p.pid)
+            kill_group(p)
+
     def _close_shell(self) -> None:
         if self._shell is not None:
             self._shell.close()
             self._shell = None
 
     def shutdown(self) -> None:
+        self.stop_running()
         self.procs.stop_all()
         self._close_shell()
         if self._bridge is not None:

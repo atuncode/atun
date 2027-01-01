@@ -41,7 +41,7 @@ atun runs on any of these; the agent, tools, safety rules and documents are the 
 | **Claude** (Anthropic) | `atun setup-provider claude` | `claude-sonnet-5-5` (default), `claude-opus-5-5`, `claude-haiku-5-5` | yes |
 | **ChatGPT** (OpenAI) | `atun setup-provider openai` | `gpt-5` (default), `gpt-5-mini`, `gpt-4.1`, any id your account can use | yes |
 | **Gemini** (Google) | `atun setup-provider gemini` | a pool of Flash-Lite models (free tier, paced and with local fallback) | yes |
-| **DeepSeek** | `atun setup-provider deepseek` | `deepseek-flash` (default), `deepseek-v4-pro`; switch with `/model`; thinking is off unless `/think on|low|high|max` or `ATUN_THINK=1` | `deepseek-flash` only |
+| **DeepSeek** | `atun setup-provider deepseek` | `deepseek-flash` (default), `deepseek-v4-pro`; 1M-token context; switch with `/model`; thinking is off unless `/think on|low|high|max` or `ATUN_THINK=1` | `deepseek-flash` only |
 | **Your atun server** | `atun setup-provider atun-model --url https://your-server` | what the server runs | yes |
 
 In the terminal, **`/model`** lists every option (local models, Claude, ChatGPT, Gemini, your server) with where it runs and its limits; pick one by number or name

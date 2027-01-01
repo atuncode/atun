@@ -129,6 +129,8 @@ def _context_budget() -> int:
         ctx = remote_window()                                  # your own server: its window (32k), NOT the 100k of a cloud API: Ollama silently drops what does not fit
         reply = int(os.getenv("ATUN_MAX_TOKENS") or 8192)         # the server caps a reply at ATUN_MAX_PREDICT (8192): leave room for exactly that
         return int((ctx - reply) * 0.85)
+    if canonical_provider(os.getenv("ATUN_PROVIDER", saved_state("provider") or "ollama")) == "deepseek":
+        return 1_000_000                                        # both its models take 1,048,576 tokens; cached input costs about 1/50
     return 100000
 
 
