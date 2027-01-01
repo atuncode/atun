@@ -61,12 +61,21 @@ def test_every_step_is_still_there_after_a_resize(tmp_path, size):
         while time.time() < end and text not in screen():
             time.sleep(0.2)
         assert text in screen(), screen() + diagnostics()
+    def wait_for_the_box(timeout=40):
+        """The banner is on screen before the input box reads keys, and what is typed in between is thrown away (tty.setcbreak flushes it)."""
+        import termios
+        with open(tmux("display-message", "-p", "#{pane_tty}").strip(), "rb", buffering=0) as tty:
+            end = time.time() + timeout
+            while time.time() < end and termios.tcgetattr(tty)[3] & termios.ICANON:
+                time.sleep(0.05)
+            assert not termios.tcgetattr(tty)[3] & termios.ICANON, screen() + diagnostics()
     command = "env -u COLUMNS -u LINES " + " ".join(f"{k}={v}" for k, v in env.items()) + f" {sys.executable} {script}; sleep 60"
     try:
         tmux("new-session", "-d", "-x", "100", "-y", "30", command)
         wait_for("Use this directory?")
         tmux("send-keys", "Enter")
         wait_for("/help")
+        wait_for_the_box()
         tmux("send-keys", "-l", "go")
         tmux("send-keys", "Enter")
         wait_for("[4] $")

@@ -83,3 +83,21 @@ def test_history_is_left_alone_while_it_fits_so_the_prompt_cache_holds():
     assert ContextGuard(100_000, keep_prefix=True).prepare(old)[2].content == "x" * 5000
     assert len(ContextGuard(100_000).prepare(old)[2].content) < 5000                       # other providers: as before
     assert all(len(str(m.content)) < 5000 for m in ContextGuard(500, keep_prefix=True).prepare(old))   # over budget: trimmed all the same
+
+
+def test_both_models_are_listed_and_think_sets_the_effort(monkeypatch):
+    from atun.llm import catalog
+    from atun.llm.factory import get_llm, reset_cache
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-" + "a" * 32)
+    monkeypatch.setenv("ATUN_PROVIDER", "deepseek")
+    monkeypatch.setenv("ATUN_MODEL", "deepseek-v4-pro")
+    monkeypatch.delenv("ATUN_THINK", raising=False)
+    rows = [e for e in catalog.cloud_entries() if e.provider == "deepseek"]
+    assert [(e.name, e.active) for e in rows] == [("deepseek-flash", False), ("deepseek-v4-pro", True)]
+    monkeypatch.setenv("ATUN_DEEPSEEK_THINK", "max")
+    reset_cache()
+    llm = get_llm("project")
+    assert llm.thinking and llm.extra_body == {"thinking": {"type": "enabled"}, "reasoning_effort": "max"}
+    monkeypatch.setenv("ATUN_DEEPSEEK_THINK", "off")
+    reset_cache()
+    assert get_llm("project").extra_body == {"thinking": {"type": "disabled"}}

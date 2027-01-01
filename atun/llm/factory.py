@@ -174,11 +174,13 @@ def get_llm(caller: str = ""):
                               **({"max_tokens": s.max_tokens} if s.max_tokens else {}))       # no temperature: current OpenAI models only accept their default
         return ChatOpenAI(model=s.model, base_url=url, api_key=key or "none", temperature=s.temperature, timeout=s.llm_timeout, max_retries=2, stream_usage=True)
     if provider.kind == "deepseek":
-        from atun.llm.deepseek import deepseek_llm
+        from atun.llm.deepseek import deepseek_llm, think_level
         key = get_api_key(*provider.key_envs)
         if not key:
             raise LLMConfigError("no DeepSeek API key: run `atun setup-provider deepseek` (or set DEEPSEEK_API_KEY)")
-        return deepseek_llm(s.model, key, s.think, s.max_tokens or CLOUD_REPLY_CAP, s.temperature, s.llm_timeout)
+        level = think_level(s.think)
+        return deepseek_llm(s.model, key, level != "off", s.max_tokens or CLOUD_REPLY_CAP, s.temperature, s.llm_timeout,
+                            "" if level in ("off", "on") else level)
     if provider.kind == "anthropic":
         from langchain_anthropic import ChatAnthropic
         key = get_api_key(*provider.key_envs)

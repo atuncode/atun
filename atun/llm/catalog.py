@@ -88,8 +88,13 @@ def cloud_entries(s=None) -> List[Entry]:
     for prov, (where, label, env, _cmd) in CLOUD.items():
         has = bool(get_api_key(env)) or (prov == "openai" and (chatgpt.signed_in() or not is_openai_cloud()))
         m = s.model if s.provider == prov else (saved_state(cloud_model_key(prov)) or CLOUD_DEFAULT_MODELS[prov])      # ONE row per provider: other models are /model claude:<id>
-        out.append(Entry(f"{prov}:{m}", m, where, f"{label}: " + CLOUD_NOTES.get(m, "your model"), "pay per use (your account's limits)",
-                         SIGNED_IN if has else NEEDS_LOGIN, s.provider == prov, prov))
+        models = [m]
+        if prov == "deepseek" and has:                         # it offers only a few: list them all, so switching is one pick
+            from atun.llm.providers import MODEL_PREFERENCE
+            models = list(dict.fromkeys([*MODEL_PREFERENCE[prov], m]))
+        for name in models:
+            out.append(Entry(f"{prov}:{name}", name, where, f"{label}: " + CLOUD_NOTES.get(name, "your model"), "pay per use (your account's limits)",
+                             SIGNED_IN if has else NEEDS_LOGIN, s.provider == prov and name == m, prov))
     return out
 
 
@@ -147,7 +152,8 @@ def find(token: str, items: List[Entry]) -> Optional[Entry]:
     for names, prov in ((("claude", "anthropic"), "anthropic"), (("gpt", "chatgpt", "openai"), "openai"), (("deepseek", "ds"), "deepseek")):
         if t in names:                                  # the one in use, else the first (best) row of that provider
             rows = [e for e in items if e.provider == prov]
-            return next((e for e in rows if e.active), rows[0] if rows else None)
+            saved = saved_state(cloud_model_key(prov))
+            return next((e for e in rows if e.active), None) or next((e for e in rows if e.name == saved), rows[0] if rows else None)
     for prov, known in MODEL_PREFERENCE.items():                 # a model atun knows, by its name
         if t in known:
             return custom_cloud_entry(f"{prov}:{t}")

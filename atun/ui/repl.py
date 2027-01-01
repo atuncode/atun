@@ -86,6 +86,7 @@ HELP = """ask anything in plain language; the agent reads your code, analyzes, p
   /rewind [n]                   undo this session's edits and conversation back to before turn n
   /sessions   /resume [id]      list or resume saved sessions        /cost   token usage
   /model [local|claude|gpt|gemini|atun]  show or switch the model (a number, a name, or claude:<id> / gpt:<id>);  /login  /logout  keys;  /quota   API usage today
+  /think [off|on|low|high|max]  DeepSeek thinking: off answers directly; higher is slower and bills more output
   /reset                        forget the conversation
   /script <task>                single-file generate -> run -> fix loop (/lang, /langs, /show, /save, /load, /run)
   /product <idea> | status | next | approve | redo X   idea -> requirements -> architecture -> contracts, each phase checked by code and approved by you
@@ -1511,6 +1512,21 @@ def repl(root: Optional[Path] = None, mode: Optional[str] = None, plan: bool = F
                                                  if s.provider == "gemini" else f"model: {s.model}"))
             if s.provider in ("anthropic", "openai", "deepseek"):
                 print(dim("  billed to your account · /model lists Claude, ChatGPT, DeepSeek, Gemini, your atun server and local models"))
+        elif cmd == "think":
+            from atun.llm.deepseek import THINK_LEVELS, think_level
+            from atun.llm.factory import reset_cache
+            s = get_settings()
+            level = arg.lower()
+            if s.provider != "deepseek":
+                print(dim("  /think applies to DeepSeek: pick it with /model deepseek"))
+            elif level and level not in THINK_LEVELS:
+                print(red("  usage: /think " + "|".join(THINK_LEVELS)))
+            else:
+                if level:
+                    os.environ["ATUN_DEEPSEEK_THINK"] = level
+                    save_state(deepseek_think=level)
+                    reset_cache()
+                print(f"  {s.model} · thinking: {think_level(s.think)}")
         elif cmd == "quota":
             from atun.llm.factory import get_llm
             try:

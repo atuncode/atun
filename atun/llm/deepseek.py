@@ -2,15 +2,27 @@
 
 The reply limit is called max_tokens there, and in thinking mode every earlier assistant turn must carry its `reasoning_content` back
 when the request offers tools (HTTP 400 otherwise). Thinking is off unless ATUN_THINK=1: it is slower and bills more output."""
+import os
 from typing import Any, Optional
 
 from langchain_core.messages import AIMessage
 from langchain_openai import ChatOpenAI
 
+from atun.config import saved_state
 from atun.llm.usage import Recorder
 
 DEEPSEEK_URL = "https://api.deepseek.com"
 KEY = "reasoning_content"
+THINK_LEVELS = ("off", "on", "low", "high", "max")        # "on" leaves the effort to DeepSeek (high)
+
+
+def think_level(env_think: bool) -> str:
+    """What /think chose in this session, else ATUN_THINK, else what /think saved last time, else off."""
+    now = os.getenv("ATUN_DEEPSEEK_THINK")
+    if not now and os.getenv("ATUN_THINK") is not None:
+        return "on" if env_think else "off"
+    level = now or saved_state("deepseek_think")
+    return level if level in THINK_LEVELS else "off"
 
 
 class DeepSeekChat(ChatOpenAI):
@@ -43,7 +55,10 @@ class DeepSeekChat(ChatOpenAI):
         return out
 
 
-def deepseek_llm(model: str, key: str, thinking: bool, max_tokens: int, temperature: float, timeout: int) -> DeepSeekChat:
+def deepseek_llm(model: str, key: str, thinking: bool, max_tokens: int, temperature: float, timeout: int, effort: str = "") -> DeepSeekChat:
+    body: dict = {"thinking": {"type": "enabled" if thinking else "disabled"}}
+    if thinking and effort:
+        body["reasoning_effort"] = effort
     return DeepSeekChat(model=model, base_url=DEEPSEEK_URL, api_key=key, max_tokens=max_tokens, timeout=timeout, max_retries=2,
-                        stream_usage=True, thinking=thinking, callbacks=[Recorder(model)], extra_body={"thinking": {"type": "enabled" if thinking else "disabled"}},
+                        stream_usage=True, thinking=thinking, callbacks=[Recorder(model)], extra_body=body,
                         **({} if thinking else {"temperature": temperature}))
