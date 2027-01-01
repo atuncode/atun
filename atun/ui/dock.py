@@ -93,7 +93,9 @@ class Dock:
         if not self.enabled:
             return False
         pos = cursor_pos(self.out)
-        if pos is None:                                           # the terminal does not answer: stay classic rather than guess
+        if pos is None:                                           # a loaded machine can be slower than the first try's timeout: one retry
+            pos = cursor_pos(self.out, timeout=1.0)
+        if pos is None:                                           # still nothing: the terminal does not answer, stay classic rather than guess
             self.enabled = False
             return False
         self._size()
